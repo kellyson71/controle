@@ -3,7 +3,11 @@
 Aplicativo Android que usa o celular como touchpad, teclado e painel de um Mac e de um PC Linux, pelo Tailscale.
 
 - Touchpad com rolagem contínua e embalo, rodinha, teclado, texto ditado e atalhos editáveis.
-- Tela do computador por VNC, em pé ou deitado.
+- Tela do computador em vídeo H.264 feito pelo chip gráfico, com resolução que acompanha a rede (432p a 1080p). Sem a ponte, por VNC.
+- Em pé, a imagem ampliada usa a tela toda e passa por trás dos botões; dá para clicar direto nela.
+- Bateria, uso, volume, brilho e música do computador; suspender, bloquear e ligar de novo pela rede.
+- Copiar e colar entre os dois, fotos e arquivos pelo Compartilhar do Android, e um widget.
+- Pedido rápido a um agente de terminal e controle remoto do Claude Code e do Codex.
 - **Abertos:** janelas do computador com controles próprios por programa, conversas de agentes de terminal e terminais que continuam rodando no computador (tmux).
 - Atualização pelas releases deste repositório.
 
@@ -20,6 +24,10 @@ ponte/instalar.sh nome-do-celular
 ```
 
 A ponte só escuta no endereço do Tailscale, só aceita esse aparelho e exige a chave trocada no primeiro uso (24 h para parear; depois, `ponte.py parear`). Quem tem essa chave pode abrir terminais no computador: use só com um celular seu.
+
+**Vídeo no Mac:** precisa das ferramentas de linha de comando do Xcode e da permissão Gravação de Tela para `tela`, em `~/.local/share/controle-ponte`. **No Linux:** `wf-recorder` e uma placa com VAAPI.
+
+**Ligar o PC suspenso:** no Linux, rode `sudo ponte/acordar.sh`. O outro computador, ligado na mesma rede, manda o pacote que o acorda. Desligado por completo, só por cabo e com Wake-on-LAN na BIOS.
 
 `ts-pausa 60` desliga o Tailscale por 60 minutos e religa sozinho (`ts-pausa 0` religa antes). Em chamadas do Discord a pausa pode ser automática, com chave no aplicativo.
 

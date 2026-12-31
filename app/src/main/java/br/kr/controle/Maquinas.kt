@@ -32,19 +32,26 @@ class Maquina(val id: String, private val nomePadrao: String, val pc: Boolean, p
     /** O que os botões de volume do celular fazem: 0 volume do computador, 1 rolagem, 2 volume do celular. */
     var volume get() = a.p.getInt("$id.volume", if (pc) 0 else 1); set(v) = a.p.edit().putInt("$id.volume", v).apply()
     val cor get() = if (pc) Tom.CACHY else Tom.MAC
+    /** Placas de rede, aprendidas quando está ligado: é por elas que o outro computador o acorda. */
+    var macs get() = a.p.getString("$id.macs", "")!!.split(' ').filter { it.isNotEmpty() }; set(v) = a.p.edit().putString("$id.macs", v.joinToString(" ")).apply()
+    /** Último agente usado em "Rodar um pedido". */
+    var agente get() = a.p.getString("$id.agente", "")!!; set(v) = a.p.edit().putString("$id.agente", v).apply()
+    val outra get() = a.maquinas.first { it !== this }
+    fun acorda(falhou: (String) -> Unit, deu: () -> Unit) = outra.ponte.pede("/acordar", "macs" to org.json.JSONArray(macs), falhou = falhou) { deu() }
     val gestos get() = if (pc) listOf("ctrl+super+right", "super+tab", "ctrl+super+left", "super+tab") else listOf("ctrl+right", "ctrl+up", "ctrl+left", "ctrl+down")
     val janelas get() = gestos[1]
     var atalhos: List<Pair<String, String>>
-        get() = (a.p.getString("$id.atalhos", null) ?: if (pc) PC else MAC).lines().mapNotNull { l -> l.split('\t').takeIf { it.size == 2 }?.let { it[0] to it[1] } }
+        get() = (a.p.getString("$id.atalhos", null) ?: if (pc) PC else MAC).lines().mapNotNull { l -> l.split('\t').takeIf { it.size == 2 }?.let { it[0] to it[1] } }.filter { "${it.first}\t${it.second}" !in RECADOS.lines() }
         set(v) = a.p.edit().putString("$id.atalhos", v.joinToString("\n") { "${it.first}\t${it.second}" }).apply()
 
     companion object {
         private const val AGENTE = "Trocar modo\tshift+tab\nInterromper\tctrl+c"
+        /** Vinham prontos até a 1.1; o dono não quis. Somem também de quem já os tinha salvos. */
         private const val RECADOS = "Continua\t'continua'; return\nPode fazer\t'pode fazer'; return\nTesta tudo\t'testa tudo e me diz o que falhou'; return\nExplica simples\t'me explica de um jeito simples'; return\nResume\t'resume o que foi feito e o que falta'; return"
         const val MAC = "Claude\tcmd+space; 400; 'Claude.app'; 600; return\nClaude Code\tcmd+space; 400; 'iTerm'; 600; return; 1500; cmd+n; 900; 'claude'; return\n" +
-            "Codex\tcmd+space; 400; 'iTerm'; 600; return; 1500; cmd+n; 900; 'codex'; return\nChatGPT\tcmd+space; 400; 'ChatGPT.app'; 600; return\n$RECADOS\n$AGENTE\n" +
+            "Codex\tcmd+space; 400; 'iTerm'; 600; return; 1500; cmd+n; 900; 'codex'; return\nChatGPT\tcmd+space; 400; 'ChatGPT.app'; 600; return\n$AGENTE\n" +
             "Buscar\tcmd+space\nTrocar app\tcmd+tab\nTela cheia\tctrl+cmd+f\nPrint\tcmd+shift+5\nCopiar\tcmd+c\nColar\tcmd+v\nDesfazer\tcmd+z\nFechar\tcmd+w"
-        const val PC = "Claude Code\tsuper+return; 1200; 'claude'; return\nCodex\tsuper+return; 1200; 'codex'; return\nTerminal\tsuper+return\nNavegador\tsuper+w\n$RECADOS\n$AGENTE\n" +
+        const val PC = "Claude Code\tsuper+return; 1200; 'claude'; return\nCodex\tsuper+return; 1200; 'codex'; return\nTerminal\tsuper+return\nNavegador\tsuper+w\n$AGENTE\n" +
             "Buscar\tsuper\nTela cheia\tsuper+f\nPrint\tsuper+shift+s\nCopiar\tctrl+c\nColar\tctrl+v\nColar no terminal\tctrl+shift+v\nDesfazer\tctrl+z\nFechar\tsuper+q\nBloquear\tsuper+l\nVoltar faixa\tprev\nTocar\tplay\nPróxima\tnext\nMudo\tmute"
         private val LOGOS = mapOf("claude" to R.drawable.logo_claude, "claude code" to R.drawable.logo_claude_code, "codex" to R.drawable.logo_codex, "chatgpt" to R.drawable.logo_openai, "iterm" to R.drawable.logo_iterm)
         private val ICONES = mapOf("nova aba" to R.drawable.ic_plus, "nova conversa" to R.drawable.ic_plus, "nova janela" to R.drawable.ic_plus, "recarregar" to R.drawable.ic_refresh_cw, "voltar" to R.drawable.ic_chevron_left, "aceitar" to R.drawable.ic_corner_down_left, "endereço" to R.drawable.ic_globe, "fechar aba" to R.drawable.ic_x, "reabrir aba" to R.drawable.ic_undo_2, "próxima aba" to R.drawable.ic_arrow_right_left, "abrir arquivo" to R.drawable.ic_folder, "subir pasta" to R.drawable.ic_folder, "agente" to R.drawable.ic_message_square_text, "comandos" to R.drawable.ic_layout_grid, "buscar em tudo" to R.drawable.ic_search, "ir para" to R.drawable.ic_search, "surdo" to R.drawable.ic_volume_x,

@@ -8,6 +8,15 @@ import android.os.Handler
 import android.os.Looper
 import java.io.IOException
 
+/** Pede ao Tailscale para ligar e espera um pouco. Chamar fora da tela principal. */
+fun acordaVpn(c: Context) {
+    val m = c.getSystemService(ConnectivityManager::class.java)
+    @Suppress("DEPRECATION") fun no() = m.allNetworks.any { m.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true }
+    if (no()) return
+    c.sendBroadcast(Intent("com.tailscale.ipn.CONNECT_VPN").setClassName("com.tailscale.ipn", "com.tailscale.ipn.IPNReceiver"))
+    for (i in 0 until 40) { if (no()) return; Thread.sleep(150) }
+}
+
 /** Mantém uma conexão com a máquina escolhida e liga o Tailscale quando ele está desligado. */
 class Ligacao(private val c: Context, private val tela: Tela, private val estado: (Int, String) -> Unit) {
     companion object { const val INDO = 0; const val LIGADO = 1; const val FALHA = 2; const val SENHA = 3; const val CERTIFICADO = 4 }

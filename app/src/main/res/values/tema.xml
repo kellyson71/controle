@@ -20,6 +20,10 @@
         <item name="teclaStyle">@style/Tecla</item>
         <item name="segmentoStyle">@style/Segmento</item>
     </style>
+    <style name="Tema.Envia">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
     <style name="Tecla" parent="Widget.Material3Expressive.Button.TonalButton">
         <item name="materialSizeOverlay">@style/SizeOverlay.Material3Expressive.Button.Medium.Square</item>
     </style>

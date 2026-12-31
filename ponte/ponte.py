@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Ponte do Controle: roda no Mac e no CachyOS e atende só o celular, pelo Tailscale.
-Rolagem fina, janelas abertas, sessões de agentes, terminais (tmux) e pausa do Tailscale em chamadas do Discord.
+Rolagem fina, janelas abertas, sessões de agentes, terminais (tmux), situação da máquina, volume, brilho, energia,
+área de transferência, arquivos vindos do celular e pausa do Tailscale em chamadas do Discord.
 Uso: ponte.py            serve
      ponte.py parear     libera um novo pareamento por 24 h
      ponte.py celular redmi-13c   diz qual aparelho do Tailscale pode entrar
      ponte.py pausa 60   desliga o Tailscale por 60 min (0 religa)"""
-import ctypes, ctypes.util, glob, hmac, json, os, re, secrets, shutil, socket, struct, subprocess, sys, threading, time
+import shlex, select, queue, ctypes, ctypes.util, glob, hmac, json, os, re, secrets, shutil, socket, struct, subprocess, sys, threading, time
+from urllib.parse import unquote
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 MAC = sys.platform == "darwin"; CASA = os.path.expanduser("~"); PORTA = 8788
 PASTA = os.path.join(CASA, ".local/share/controle-ponte"); CONF = os.path.join(PASTA, "ponte.json"); trava = threading.RLock()
@@ -94,11 +96,17 @@ def hypr(*a):
     e = dict(os.environ); i = sorted(glob.glob(f"/run/user/{os.getuid()}/hypr/*/"), key=os.path.getmtime)
     if i: e["HYPRLAND_INSTANCE_SIGNATURE"] = os.path.basename(i[-1][:-1])
     return roda("hyprctl", *a, env=e).stdout
-JXA = 'ObjC.import("AppKit"); JSON.stringify(ObjC.unwrap($.NSWorkspace.sharedWorkspace.runningApplications).filter(a=>a.activationPolicy==0).map(a=>({id:ObjC.unwrap(a.bundleIdentifier)||"",app:ObjC.unwrap(a.localizedName),titulo:"",ativo:a.active})))'
+JXA = """ObjC.import("AppKit"); ObjC.import("CoreGraphics"); var f=$.NSScreen.mainScreen.frame.size, r={};
+ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(17,0))).forEach(w=>{var b=w.kCGWindowBounds,p=w.kCGWindowOwnerPID; if(w.kCGWindowLayer==0&&!r[p]&&b.Width>200&&b.Height>150)r[p]=[b.X/f.width,b.Y/f.height,b.Width/f.width,b.Height/f.height]});
+JSON.stringify(ObjC.unwrap($.NSWorkspace.sharedWorkspace.runningApplications).filter(a=>a.activationPolicy==0).map(a=>({id:ObjC.unwrap(a.bundleIdentifier)||"",app:ObjC.unwrap(a.localizedName),titulo:"",ativo:a.active,area:r[a.processIdentifier]||null})))"""
 def janelas():
+    """area: posição da janela em frações da tela, para o celular aproximar nela."""
     try:
         if MAC: return [j for j in json.loads(roda("osascript", "-l", "JavaScript", "-e", JXA).stdout) if j["id"]]
-        return [{"id": c["address"], "app": c["class"], "titulo": c["title"], "ativo": c["focusHistoryID"] == 0} for c in sorted(json.loads(hypr("clients", "-j")), key=lambda c: c["focusHistoryID"]) if c["mapped"] and c["class"]]
+        ms = {m["id"]: (m["x"], m["y"], m["width"] / m["scale"], m["height"] / m["scale"]) for m in json.loads(hypr("monitors", "-j"))}
+        def area(c):
+            m = ms.get(c["monitor"]); return m and [(c["at"][0] - m[0]) / m[2], (c["at"][1] - m[1]) / m[3], c["size"][0] / m[2], c["size"][1] / m[3]]
+        return [{"id": c["address"], "app": c["class"], "titulo": c["title"], "ativo": c["focusHistoryID"] == 0, "area": area(c)} for c in sorted(json.loads(hypr("clients", "-j")), key=lambda c: c["focusHistoryID"]) if c["mapped"] and c["class"]]
     except (ValueError, KeyError, subprocess.SubprocessError): return []
 def focar(i):
     if i not in [j["id"] for j in janelas()]: raise ValueError("Essa janela já fechou")
@@ -106,6 +114,141 @@ def focar(i):
     r = hypr("dispatch", "focuswindow", "address:" + i)
     if "ok" not in r: r = hypr("dispatch", f'hl.dsp.focus({{ window = "address:{i}" }})')
     return "ok" in r
+
+# ---- situação: bateria, uso, som, brilho e música
+def grafico():
+    """Variáveis da sessão gráfica: a Ponte começa junto com o usuário, às vezes antes dela."""
+    e = dict(os.environ)
+    if not MAC:
+        w = sorted(glob.glob(f"/run/user/{os.getuid()}/wayland-*[0-9]")); e.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"); e.setdefault("DISPLAY", ":0")
+        if w: e["WAYLAND_DISPLAY"] = os.path.basename(w[0])
+    return e
+def le(f, padrao=""):
+    try: return open(f).read().strip()
+    except OSError: return padrao
+giro = {}
+def uso():
+    if MAC:
+        try: return min(100, round(sum(float(x.replace(",", ".")) for x in roda("ps", "-A", "-o", "%cpu=").stdout.split()) / os.cpu_count()))
+        except ValueError: return None
+    v = list(map(int, le("/proc/stat").splitlines()[0].split()[1:9])); n = (sum(v), v[3] + v[4]); a = giro.get("cpu"); giro["cpu"] = n
+    if not a or n[0] - a[0] < 20: time.sleep(.25); a = n; v = list(map(int, le("/proc/stat").splitlines()[0].split()[1:9])); n = (sum(v), v[3] + v[4]); giro["cpu"] = n
+    return round(100 * (1 - (n[1] - a[1]) / max(1, n[0] - a[0])))
+def memoria():
+    if MAC:
+        v = roda("vm_stat").stdout; p = int(re.search(r"page size of (\d+)", v).group(1)); q = lambda k: int(re.search(k + r":\s+(\d+)", v).group(1)) * p
+        return round(100 * (q("Anonymous pages") + q("Pages wired down") + q("Pages occupied by compressor")) / int(roda("sysctl", "-n", "hw.memsize").stdout))
+    m = dict(l.split(":") for l in le("/proc/meminfo").splitlines()); q = lambda k: int(m[k].split()[0]); return round(100 * (1 - q("MemAvailable") / q("MemTotal")))
+def bateria():
+    if MAC:
+        r = roda("pmset", "-g", "batt").stdout; m = re.search(r"(\d+)%; ([^;]+)", r); return {"bateria": int(m.group(1)), "carregando": "AC Power" in r} if m else {}
+    for b in glob.glob("/sys/class/power_supply/BAT*"): return {"bateria": int(le(b + "/capacity", "0")), "carregando": le(b + "/status") != "Discharging"}
+    return {}
+def som():
+    if MAC:
+        v = roda("osascript", "-e", "output volume of (get volume settings) & output muted of (get volume settings)").stdout.strip().split(", "); return {"volume": int(v[0]), "mudo": v[1] == "true"} if v[0].isdigit() else {}
+    m = re.search(r"([\d.]+)(.*)", roda("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@").stdout); return {"volume": round(float(m.group(1)) * 100), "mudo": "MUTED" in m.group(2)} if m else {}
+def tela_mac():
+    d = ctypes.CDLL("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices"); d.DisplayServicesSetBrightness.argtypes = [ctypes.c_uint32, ctypes.c_float]
+    return d, ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics").CGMainDisplayID()
+def brilho():
+    if MAC:
+        d, t = tela_mac(); f = ctypes.c_float(); return {"brilho": round(f.value * 100)} if d.DisplayServicesGetBrightness(t, ctypes.byref(f)) == 0 else {}
+    for b in glob.glob("/sys/class/backlight/*"): return {"brilho": round(100 * int(le(b + "/brightness", "0")) / int(le(b + "/max_brightness", "1")))}
+    return {}
+def musica():
+    if MAC or not shutil.which("playerctl"): return {}
+    r = roda("playerctl", "-p", "spotify,%any", "metadata", "--format", "{{status}}\t{{title}}\t{{artist}}").stdout.strip("\n").split("\t")
+    return {"musica": r[1], "artista": r[2], "tocando": r[0] == "Playing"} if len(r) == 3 and r[1] else {}
+def painel():
+    r = {}
+    for k, f in (("cpu", uso), ("memoria", memoria), ("", bateria), ("", som), ("", brilho), ("", musica)):
+        try: v = f(); r.update({k: v} if k else v)
+        except Exception as e: print("painel:", f.__name__, type(e).__name__, flush=True)
+    if not MAC and (c := sorted(glob.glob("/sys/class/hwmon/hwmon*/name"), key=lambda n: le(n) != "coretemp")) and le(c[0]) == "coretemp": r["graus"] = int(le(os.path.dirname(c[0]) + "/temp1_input", "0")) // 1000
+    r["macs"] = placas(); return r
+def ajusta(d):
+    if "volume" in d:
+        v = max(0, min(100, int(d["volume"])))
+        if MAC: roda("osascript", "-e", f"set volume output volume {v} without output muted")
+        else: roda("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{v}%"); roda("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0")
+    if "mudo" in d:
+        if MAC: roda("osascript", "-e", "set volume output muted " + ("true" if d["mudo"] else "false"))
+        else: roda("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1" if d["mudo"] else "0")
+    if "brilho" in d:
+        v = max(3, min(100, int(d["brilho"])))
+        if MAC: t = tela_mac(); t[0].DisplayServicesSetBrightness(t[1], v / 100)
+        else: roda("brightnessctl", "set", f"{v}%")
+    return {"ok": True}
+MIDIA = 'ObjC.import("AppKit"); ObjC.import("CoreGraphics"); [0xa00,0xb00].forEach(f=>$.CGEventPost(0,$.NSEvent.otherEventWithTypeLocationModifierFlagsTimestampWindowNumberContextSubtypeData1Data2(14,{x:0,y:0},f,0,0,$(),8,(%d<<16)|f,-1).CGEvent))'
+def toca(a):
+    if a not in ("tocar", "proxima", "anterior"): raise ValueError("Ação desconhecida")
+    if MAC: r = roda("osascript", "-l", "JavaScript", "-e", MIDIA % {"tocar": 16, "proxima": 17, "anterior": 18}[a])
+    else: r = roda("playerctl", "-p", "spotify,%any", {"tocar": "play-pause", "proxima": "next", "anterior": "previous"}[a])
+    return {"ok": r.returncode == 0}
+
+# ---- energia: suspender, bloquear e acordar a outra máquina pela rede de casa
+def placas():
+    """Endereços físicos das placas de rede: é por eles que a outra máquina acorda esta."""
+    if MAC: return re.findall(r"ether ([0-9a-f:]{17})", roda("ifconfig", "en0").stdout)
+    return [le(d + "/address") for d in glob.glob("/sys/class/net/*") if os.path.exists(d + "/device")]
+def acordar(macs):
+    ms = [bytes.fromhex(m.replace(":", "")) for m in macs[:6] if re.fullmatch(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", m)]
+    if not ms: raise ValueError("Ainda não sei o endereço desse computador. Conecte nele uma vez")
+    foi = 0
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as x: x.connect(("192.0.2.1", 9)); eu = x.getsockname()[0]
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as x:
+        x.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1); x.bind((eu, 0))
+        for _ in range(6):
+            for m in ms:
+                # A proteção de rede local do macOS barra o 255.255.255.255 vindo de um serviço, mas não o da própria rede.
+                for d in (eu.rsplit(".", 1)[0] + ".255", "255.255.255.255"):
+                    try: x.sendto(b"\xff" * 6 + m * 16, (d, 9)); foi += 1
+                    except OSError: pass
+            time.sleep(.25)
+    if not foi: raise ValueError("Este computador não conseguiu falar com a rede de casa")
+    return {"ok": True}
+def sistema(*a):
+    """systemctl; sem permissão pela sessão, tenta sudo sem senha."""
+    r = roda("systemctl", "--no-ask-password", *a)
+    if r.returncode: r = roda("sudo", "-n", "systemctl", *a)
+    if r.returncode: print("energia:", r.stderr.strip()[:200], flush=True)
+def energia(a):
+    if a == "bloquear":
+        if MAC: ctypes.CDLL("/System/Library/PrivateFrameworks/login.framework/Versions/Current/login").SACLockScreenImmediate()
+        else:
+            for l in roda("loginctl", "list-sessions", "--no-legend").stdout.splitlines():
+                if "seat0" in l.split(): roda("loginctl", "lock-session", l.split()[0])
+    elif a == "apagar":
+        if MAC: roda("pmset", "displaysleepnow")
+        elif "ok" not in hypr("dispatch", "dpms", "off"): hypr("dispatch", 'hl.dsp.dpms({ action = "disable" })')
+    elif a == "acender":
+        if MAC: subprocess.Popen(["caffeinate", "-u", "-t", "3"])
+        elif "ok" not in hypr("dispatch", "dpms", "on"): hypr("dispatch", 'hl.dsp.dpms({ action = "enable" })')
+    # O Mac fica de fora: é ele que acorda o PC, e reiniciado ele para na tela de senha do disco.
+    elif a in ("suspender", "desligar", "reiniciar") and not MAC: threading.Timer(1, sistema, ({"suspender": "suspend", "desligar": "poweroff", "reiniciar": "reboot"}[a],)).start()
+    else: raise ValueError("Este computador não aceita isso")
+    return {"ok": True}
+
+# ---- área de transferência e arquivos do celular
+RECEBIDOS = os.path.join(CASA, "Do celular")
+def pega():
+    r = subprocess.run(["pbpaste"] if MAC else ["wl-paste", "--no-newline", "--type", "text"], capture_output=True, timeout=5, stdin=subprocess.DEVNULL, env={**grafico(), "LC_CTYPE": "UTF-8"})
+    return r.stdout[:1 << 20].decode("utf-8", "replace") if r.returncode == 0 else ""
+def poe(dados, tipo=""):
+    # O wl-copy continua vivo segurando o conteúdo: não pode herdar uma saída que alguém espera fechar.
+    subprocess.run(["pbcopy"] if MAC else ["wl-copy", *(["--type", tipo] if tipo else [])], input=dados, timeout=8, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={**grafico(), "LC_CTYPE": "UTF-8"})
+def poe_imagem(f, tipo):
+    if MAC: return roda("osascript", "-e", "on run a", "-e", "set the clipboard to (read (POSIX file (item 1 of a)) as " + ("«class PNGf»" if tipo == "image/png" else "JPEG picture") + ")", "-e", "end run", f).returncode == 0
+    with open(f, "rb") as x: poe(x.read(), tipo)
+    return True
+def abrir(u):
+    if not re.match(r"https?://[^\s]+$", u): raise ValueError("Isso não é um link")
+    subprocess.Popen(["open" if MAC else "/usr/bin/xdg-open", u], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=grafico(), start_new_session=True); return {"ok": True}
+def nome_livre(n):
+    n = re.sub(r"[^\w .()+-]", "_", os.path.basename(n)).strip(". ")[-120:] or "arquivo"; os.makedirs(RECEBIDOS, exist_ok=True); b, e = os.path.splitext(n); k = 1; f = os.path.join(RECEBIDOS, n)
+    while os.path.exists(f): k += 1; f = os.path.join(RECEBIDOS, f"{b} ({k}){e}")
+    return f
 
 # ---- sessões de agentes
 def linhas(f, max_=3 << 20):
@@ -181,6 +324,35 @@ def terminais():
 def existe(t):
     if t not in [x["id"] for x in terminais()]: raise ValueError("Esse terminal já fechou")
     return "=" + t + ":"
+CAMINHOS = ":".join([*([os.path.join(TESTE, "bin")] if TESTE else []), os.path.join(CASA, ".local/bin"), os.path.join(CASA, ".npm-global/bin"), "/opt/homebrew/bin", "/usr/local/bin", os.environ.get("PATH", "/usr/bin:/bin")])
+def programa(n): return shutil.which(n, path=CAMINHOS)
+def agentes():
+    """Os que dá para chamar aqui. O Gemini vai pelo comando dele ou pelo do Antigravity."""
+    return [n for n, c in (("claude", ("claude",)), ("codex", ("codex",)), ("gemini", ("gemini", "agy"))) if any(map(programa, c))]
+def base(): return next((p for p in (os.path.join(CASA, x) for x in ("Documentos/Github", "Documents/github")) if os.path.isdir(p)), CASA)
+def casa_codex():
+    c = [h for h in (os.path.join(CASA, x) for x in (".codex", ".codex-1", ".codex-2", ".codex-3")) if os.path.exists(os.path.join(h, "auth.json"))]; return ["-e", "CODEX_HOME=" + c[0]] if c else []
+def abre_tmux(nome, pasta, amb, cmd):
+    r = tmux("new-session", "-d", "-s", nome, "-x", "64", "-y", "44", "-c", pasta, "-e", "PATH=" + CAMINHOS, *amb, *cmd)
+    if r.returncode: raise ValueError(r.stderr.strip() or "Não abriu")
+    return nome
+def rodar(tipo, pedido, pasta=""):
+    """Abre o agente num terminal já com o pedido. O texto vai como argumento, nunca por um interpretador de comandos."""
+    pedido = re.sub(r"\s*\n\s*", " ", pedido).strip().lstrip("-").strip()
+    if not pedido: raise ValueError("Escreva o pedido")
+    if tipo not in agentes(): raise ValueError("Esse agente não está instalado aqui")
+    cmd = [programa(tipo), pedido] if tipo != "gemini" else [programa("gemini") or programa("agy"), "-i", pedido]
+    return abre_tmux(f"{tipo}-{secrets.token_hex(2)}", pasta if pasta and os.path.isdir(pasta) else base(), casa_codex() if tipo == "codex" else [], cmd)
+def controle_remoto(tipo):
+    """Liga o controle remoto oficial do agente, se ainda não estiver ligado, e mostra o terminal dele."""
+    if tipo not in ("claude", "codex") or not programa(tipo): raise ValueError("Esse agente não está instalado aqui")
+    nome = tipo + "-remoto"
+    if nome in [t["id"] for t in terminais()]: return {"id": nome, "ja": True}
+    if tipo == "claude":
+        if roda("pgrep", "-u", str(os.getuid()), "-f", r"claude(\.exe)? remote-control").returncode == 0: return {"id": "", "ja": True}
+        return {"id": abre_tmux(nome, base(), [], [programa("claude"), "remote-control"]), "ja": False}
+    c = shlex.quote(programa("codex"))
+    return {"id": abre_tmux(nome, base(), casa_codex(), ["sh", "-c", f"{c} remote-control start && {c} remote-control pair; exec ${{SHELL:-sh}}"]), "ja": False}
 def novo(tipo, sessao=""):
     cmd = {"claude": ["claude"], "codex": ["codex"], "antigravity": ["agy"], "terminal": []}[tipo]; pasta = CASA; nome = f"{tipo}-{secrets.token_hex(2)}"; amb = []
     if sessao:
@@ -241,6 +413,87 @@ def celular(ip, porta):
         except (ValueError, KeyError): n = ""
         c = quem[ip] = (time.time(), n)
     n = conf().get("celular"); return bool(n) and c[1] == n
+# ---- tela em vídeo: H.264 feito pelo chip gráfico, com resolução que acompanha a rede
+# altura, quadros por segundo, bits por segundo
+NIVEIS = [(432, 24, 700_000), (540, 30, 1_400_000), (720, 30, 2_500_000), (720, 60, 4_500_000), (1080, 30, 6_500_000)]
+video_vez = threading.Lock(); video_atual = [None]
+def codificador(n):
+    alto, fps, taxa = NIVEIS[n]
+    if MAC: c = [os.path.join(os.path.dirname(os.path.abspath(__file__)), "tela"), str(alto), str(fps), str(taxa)]
+    else:
+        placa = next(iter(sorted(glob.glob("/dev/dri/renderD*"))), "")
+        # Sem -D: só há quadro quando algo muda na tela, e tela parada não gasta nada.
+        c = ["wf-recorder", "-y", *(["-r", str(fps)] if fps < 60 else []), "-m", "h264", "-f", "/dev/stdout", "-c", "h264_vaapi", "-d", placa, "-F", f"scale_vaapi=w=-2:h={alto}:format=nv12",
+             *(x for o in ("bf=0", "async_depth=1", "g=600", "rc_mode=QVBR", "global_quality=24", f"b={taxa}", f"maxrate={taxa}", f"bufsize={taxa}") for x in ("-p", o))]
+    if not (os.path.exists(c[0]) or shutil.which(c[0])): raise ValueError("Falta o programa que transmite a tela")
+    return subprocess.Popen(c, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE if MAC else subprocess.DEVNULL, env=grafico())
+def encerra(p):
+    if p.poll() is None:
+        p.terminate()
+        try: p.wait(1)
+        except subprocess.TimeoutExpired: p.kill(); p.wait()
+def quadros(p):
+    """Um quadro por vez: o codificador escreve cada um de uma vez, e a pausa depois dele marca o fim."""
+    f = p.stdout.fileno()
+    while True:
+        b = os.read(f, 1 << 20)
+        if not b: return
+        while select.select([f], [], [], .0015)[0]:
+            x = os.read(f, 1 << 20)
+            if not x: break
+            b += x
+        yield b
+def transmite(s, pedido):
+    """Cada mensagem: tipo (0 começo de um vídeo, 1 quadro, 2 vivo), tamanho em 4 bytes e o conteúdo."""
+    teto = max(0, min(len(NIVEIS) - 1, int(pedido.get("teto", 3)))); n = min(teto, 2 if teto > 2 else teto); espera = 8; subiu = 0
+    with video_vez:
+        if video_atual[0]: encerra(video_atual[0])
+        p = video_atual[0] = codificador(n)
+    if not select.select([p.stdout], [], [], 6)[0] or p.poll() is not None:
+        encerra(p); raise ValueError((p.stderr.read().decode("utf-8", "replace").strip() if MAC else "") or "A tela não respondeu")
+    c = s.connection; c.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 16); c.settimeout(8)
+    s.diz({"video": True}); s.close_connection = True
+    manda = lambda tipo, b=b"": c.sendall(bytes([tipo]) + len(b).to_bytes(4, "big") + b)
+    try:
+        while True:
+            fila = queue.Queue(); vivo = p
+            def enche(q=fila, x=p):
+                try:
+                    for b in quadros(x): q.put((time.monotonic(), b))
+                except (OSError, ValueError): pass
+                q.put(None)
+            threading.Thread(target=enche, daemon=True).start()
+            manda(0, json.dumps({"alto": NIVEIS[n][0], "fps": NIVEIS[n][1]}).encode()); calmo = batida = time.monotonic(); troca = None
+            while troca is None:
+                # O celular muda o limite no meio ("t 4") ou fecha a conexão.
+                if select.select([c], [], [], 0)[0]:
+                    x = c.recv(64)
+                    if not x: return
+                    if (m := re.findall(rb"t (\d)", x)): teto = min(len(NIVEIS) - 1, int(m[-1]))
+                    if n > teto or (n < teto and time.monotonic() - calmo > 1.5): troca = teto; continue
+                try: q = fila.get(timeout=.5)
+                except queue.Empty:
+                    if time.monotonic() - batida > 3: manda(2); batida = time.monotonic()
+                    continue
+                if q is None:
+                    if video_atual[0] is not vivo: return            # outro pedido assumiu
+                    raise ConnectionResetError
+                manda(1, q[1]); agora = time.monotonic(); atraso = agora - q[0]
+                if atraso > .06: calmo = agora
+                if atraso > .3 and n > 0:
+                    # Desceu logo depois de subir: demora mais a tentar de novo.
+                    if subiu and agora - subiu < 10: espera = min(120, espera * 2)
+                    troca = n - 1
+                elif n < teto and agora - calmo > espera: troca = n + 1; subiu = agora
+            n = troca
+            with video_vez:
+                if video_atual[0] is not vivo: return
+                encerra(vivo); p = video_atual[0] = codificador(n)
+    finally:
+        with video_vez:
+            if video_atual[0] is p: video_atual[0] = None
+        encerra(p)
+
 class Pedido(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"; timeout = 90
     def log_message(s, *a): pass
@@ -248,7 +501,8 @@ class Pedido(BaseHTTPRequestHandler):
         b = json.dumps(d).encode(); s.send_response(c); s.send_header("Content-Type", "application/json"); s.send_header("Content-Length", str(len(b))); s.end_headers(); s.wfile.write(b)
     def do_POST(s):
         try:
-            n = int(s.headers.get("Content-Length") or 0); d = json.loads(s.rfile.read(min(n, 1 << 18)) or b"{}")
+            n = int(s.headers.get("Content-Length") or 0); envio = s.path == "/arquivo"; d = {} if envio else json.loads(s.rfile.read(min(n, 1 << 21)) or b"{}")
+            if envio: s.close_connection = True      # recusado antes de ler tudo, não dá para reaproveitar a conexão
             # Página aberta no navegador do celular não consegue mandar este cabeçalho.
             if s.headers.get("X-Controle") != "1" or not (TESTE or celular(*s.client_address)): return s.diz({"erro": "Só o celular do dono"}, 403)
             c = conf(); k = c.get("chave", "")
@@ -257,10 +511,22 @@ class Pedido(BaseHTTPRequestHandler):
                 conf(chave=(k := secrets.token_urlsafe(32)), parear=0); return s.diz({"chave": k})
             if not k or not hmac.compare_digest(k, s.headers.get("X-Chave", "")): return s.diz({"erro": "Sem pareamento"}, 401)
             if s.path == "/fio": return s.fio()
-            s.diz(s.faz(s.path, d))
+            if s.path == "/video": return transmite(s, d)
+            s.diz(s.recebe(n) if envio else s.faz(s.path, d))
         except (ValueError, KeyError) as e: s.diz({"erro": str(e)}, 400)
         except (BrokenPipeError, ConnectionResetError, TimeoutError): s.close_connection = True
         except Exception as e: print("erro:", type(e).__name__, e, flush=True); s.diz({"erro": "Falhou no computador"}, 500)
+    def recebe(s, n):
+        if not 0 < n <= 500 << 20: raise ValueError("Arquivo vazio ou maior que 500 MB")
+        f = nome_livre(unquote(s.headers.get("X-Nome", ""))); tipo = s.headers.get("X-Tipo", ""); falta = n
+        try:
+            with open(f, "xb") as x:
+                while falta:
+                    b = s.rfile.read(min(falta, 1 << 18))
+                    if not b: raise ConnectionResetError
+                    x.write(b); falta -= len(b)
+        except BaseException: os.path.exists(f) and os.remove(f); raise
+        return {"arquivo": f, "copiou": tipo in ("image/png", "image/jpeg") and n < 40 << 20 and poe_imagem(f, tipo)}
     def fio(s):
         ok = ROLA.abre(); s.diz({"rola": ok}); s.close_connection = True
         while ok:
@@ -270,8 +536,19 @@ class Pedido(BaseHTTPRequestHandler):
             elif l[0] == b"r" and len(l) == 3: ROLA.rola(max(-4000, min(4000, float(l[1]))), max(-4000, min(4000, float(l[2]))))
     def faz(s, r, d):
         if r == "/estado": return {"janelas": janelas(), "sessoes": sessoes(), "terminais": terminais(), "tmux": bool(TMUX), "discord": conf().get("discord", True)}
+        if r == "/painel": return painel()
+        if r == "/ajusta": return ajusta(d)
+        if r == "/musica": return toca(d["acao"])
+        if r == "/energia": return energia(d["acao"])
+        if r == "/acordar": return acordar(d["macs"])
+        if r == "/pega": return {"texto": pega()}
+        if r == "/poe": poe(d["texto"].encode()); return {"ok": True}
+        if r == "/abrir": return abrir(d["link"])
         if r == "/focar": return {"ok": focar(d["id"])}
         if r == "/conversa": return {"falas": conversa(d["id"])}
+        if r == "/rodar": return {"id": rodar(d["tipo"], d["pedido"], d.get("pasta", ""))}
+        if r == "/remoto": return controle_remoto(d["tipo"])
+        if r == "/agentes": return {"agentes": agentes(), "pastas": list(dict.fromkeys(x["pasta"] for x in sessoes() if x.get("pasta") and os.path.isdir(x["pasta"])))[:6], "base": base()}
         if r == "/novo": return {"id": novo(d["tipo"], d.get("sessao", ""))}
         if r == "/discord": conf(discord=bool(d["liga"])); return {"ok": True}
         if r in ("/ler", "/escrever", "/fechar"):
@@ -300,4 +577,6 @@ if __name__ == "__main__":
         m = int(a[1]) if len(a) > 1 else 60
         if m: pausar(time.time() + m * 60); print(f"Tailscale desligado por {m} min. Para religar antes: pausa 0")
         else: voltar(); print("Tailscale ligado")
+    elif a[0] == "painel": print(json.dumps(painel(), ensure_ascii=False))
+    elif a[0] == "acordar": print(acordar(a[1:]))
     elif a[0] == "teste": print("rolagem", ROLA.abre(), "| janelas", len(janelas()), "| sessões", [(x["tipo"], bool(x["nome"]), x["aberta"]) for x in sessoes()], "| falas", len(conversa(sessoes()[0]["id"])), "| terminais", len(terminais()), "| chamada", chamada(), "| remoto", remoto())

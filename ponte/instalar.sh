@@ -5,6 +5,8 @@ set -e; cd "$(dirname "$0")"; D=~/.local/share/controle-ponte; mkdir -p "$D" ~/.
 if [ -n "$1" ]; then python3 "$D/ponte.py" celular "$1"; fi
 printf '#!/bin/sh\nexec /usr/bin/python3 "$HOME/.local/share/controle-ponte/ponte.py" pausa "$@"\n' > ~/.local/bin/ts-pausa; chmod 755 ~/.local/bin/ts-pausa
 if [ "$(uname)" = Darwin ]; then
+  # Só recompila se mudou: um programa novo perde a permissão de gravar a tela.
+  if ! cmp -s tela.swift "$D/tela.swift" || [ ! -x "$D/tela" ]; then swiftc -O tela.swift -o "$D/tela" && cp tela.swift "$D/tela.swift"; fi
   P=~/Library/LaunchAgents/br.kr.controleponte.plist
   cat > "$P" <<X
 <?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

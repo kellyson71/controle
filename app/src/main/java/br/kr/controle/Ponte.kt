@@ -39,7 +39,7 @@ class Ponte(private val m: Maquina) {
         var k = chave(null)
         repeat(2) { vez ->
             val s = abre(2500)
-            try { manda(s, rota, corpo.toString().toByteArray(), k); val (c, r) = le(s); if (c == 200) return s to r; s.close(); if (c == 401 && vez == 0) k = chave(k) else throw IOException(r.optString("erro", "Falhou")) }
+            try { manda(s, rota, corpo.toString().toByteArray(), k); val (c, r) = le(s); if (c == 200) return s to r; s.close(); if (c == 401 && vez == 0) k = chave(k) else throw Recusa(r.optString("erro", "Falhou")) }
             catch (e: Exception) { s.close(); throw e }
         }
         throw IOException("Falhou")
@@ -49,6 +49,18 @@ class Ponte(private val m: Maquina) {
         catch (e: Exception) { val t = if (e is java.net.ConnectException || e is java.net.SocketTimeoutException) "A ponte do ${m.nome} não respondeu" else e.message ?: "Falhou"; ui.post { falhou(t) } }
     }
 
+    fun fluxo(rota: String, corpo: JSONObject) = fala(rota, corpo).first
+    /** Manda um arquivo sem carregá-lo na memória. Chamar fora da tela principal. */
+    fun arquivo(nome: String, tipo: String, tamanho: Long, dados: java.io.InputStream, andou: (Int) -> Unit): JSONObject {
+        val k = chave(null)
+        abre(4000).use { s ->
+            s.soTimeout = 60000; val o = s.getOutputStream()
+            o.write("POST /arquivo HTTP/1.1\r\nHost: ponte\r\nX-Controle: 1\r\nX-Chave: $k\r\nX-Nome: ${android.net.Uri.encode(nome)}\r\nX-Tipo: ${tipo.filter { it > ' ' && it < '\u007f' }}\r\nConnection: close\r\nContent-Length: $tamanho\r\n\r\n".toByteArray())
+            val b = ByteArray(1 shl 16); var foi = 0L; var antes = -1
+            while (foi < tamanho) { val n = dados.read(b, 0, minOf(b.size.toLong(), tamanho - foi).toInt()); if (n < 0) throw IOException("O arquivo acabou antes da hora"); o.write(b, 0, n); foi += n; val p = (foi * 100 / tamanho).toInt(); if (p != antes) { antes = p; andou(p) } }
+            val (c, r) = le(s); if (c != 200) throw IOException(r.optString("erro", "Falhou")); return r
+        }
+    }
     // ---- fio da rolagem
     private val passos = LinkedBlockingQueue<String>(); @Volatile private var vez = 0
     /** Falso: sem fio, a rolagem volta a ser por cliques de rodinha. */

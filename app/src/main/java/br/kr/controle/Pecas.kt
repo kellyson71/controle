@@ -71,12 +71,12 @@ fun grade(c: Context, itens: List<View>) = LinearLayout(c).apply {
 class Tira(c: Context) : HorizontalScrollView(c) { val fila = Grupo(c); init { isHorizontalScrollBarEnabled = false; clipToPadding = false; setPadding(8.dp, 6.dp, 8.dp, 0); addView(fila) } }
 
 /** Escolha única em botões ligados. */
-class Segmentos(c: Context, itens: List<String>, atual: Int, icones: List<Int> = emptyList(), muda: (Int) -> Unit) : MaterialButtonToggleGroup(c) {
-    private val botoes = itens.mapIndexed { i, s -> MaterialButton(c, null, R.attr.segmentoStyle).apply { id = View.generateViewId(); text = s; isCheckable = true; isSingleLine = true; insetTop = 0; insetBottom = 0; minWidth = 0; minimumWidth = 0; textSize = 14f; setPadding(8.dp, 0, 8.dp, 0)
-        icones.getOrNull(i)?.let { icon = c.getDrawable(it)!!.mutate(); iconSize = 18.dp; iconPadding = 6.dp } } }
+class Segmentos(c: Context, itens: List<String>, atual: Int, icones: List<Int> = emptyList(), soIcone: Boolean = false, muda: (Int) -> Unit) : MaterialButtonToggleGroup(c) {
+    private val botoes = itens.mapIndexed { i, s -> MaterialButton(c, null, R.attr.segmentoStyle).apply { id = View.generateViewId(); text = if (soIcone) "" else s; contentDescription = s; isCheckable = true; isSingleLine = true; insetTop = 0; insetBottom = 0; minWidth = 0; minimumWidth = 0; textSize = 14f; setPadding(8.dp, 0, 8.dp, 0)
+        icones.getOrNull(i)?.let { icon = c.getDrawable(it)!!.mutate(); iconSize = 18.dp; iconPadding = if (soIcone) 0 else 6.dp; if (soIcone) iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START } } }
     init {
-        isSingleSelection = true; isSelectionRequired = true; spacing = 3.dp; pinta()
-        botoes.forEach { addView(it, LinearLayout.LayoutParams(-2, 48.dp, 1f)) }; check(botoes[atual].id)
+        if (soIcone) botoes.forEach { it.minimumHeight = 0; it.minHeight = 0 }; isSingleSelection = true; isSelectionRequired = true; spacing = 3.dp; pinta()
+        botoes.forEach { addView(it, LinearLayout.LayoutParams(-2, if (soIcone) 40.dp else 48.dp, 1f)) }; check(botoes[atual].id)
         addOnButtonCheckedListener { _, id, sim -> if (sim) { Sente.escolhe(); muda(botoes.indexOfFirst { it.id == id }); pinta() } }
     }
     private fun pinta() = botoes.forEach { it.backgroundTintList = duas(Tom.DESTAQUE, Tom.TRILHO); val t = duas(Tom.ESCURO, Tom.APAGADO); it.setTextColor(t); it.iconTint = t }

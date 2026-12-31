@@ -28,7 +28,7 @@ class Programa(val nome: String, val icone: Int, private val ids: List<String>, 
             Programa("VS Code", R.drawable.ic_code, listOf("vscode", "code-oss", "code"), EDITOR),
             Programa("Terminal", R.drawable.logo_kitty, listOf("kitty", "iterm", "apple.terminal", "foot"), "Interromper\tctrl+c|ctrl+c\nLimpar\tctrl+l|ctrl+l\nAnterior\tup|up\nCompletar\ttab|tab\nNova aba\tctrl+shift+t|cmd+t\nPróxima aba\tctrl+shift+right|cmd+shift+]\nColar\tctrl+shift+v|cmd+v\nSair\tctrl+d|ctrl+d"),
             Programa("Chrome", R.drawable.logo_chrome, listOf("chrome", "chromium", "zen", "firefox", "safari"), "Endereço\tctrl+l\nNova aba\tctrl+t\nFechar aba\tctrl+w\nReabrir aba\tctrl+shift+t\nPróxima aba\tctrl+tab|ctrl+tab\nVoltar\talt+left|cmd+left\nRecarregar\tctrl+r\nBuscar\tctrl+f"),
-            Programa("Spotify", R.drawable.logo_spotify, listOf("spotify"), "Voltar faixa\tctrl+left\nTocar\tspace|space\nPróxima\tctrl+right\nBuscar\tctrl+k"),
+            Programa("Spotify", R.drawable.logo_spotify, listOf("spotify"), "Buscar\tctrl+k\nCurtir\talt+shift+b|option+shift+b\nAleatório\tctrl+s\nRepetir\tctrl+r"),
             Programa("Discord", R.drawable.logo_discord, listOf("discord", "vesktop"), "Microfone\tctrl+shift+m\nSurdo\tctrl+shift+d\nIr para\tctrl+k\nPróximo canal\talt+down|option+down"),
             Programa("WhatsApp", R.drawable.logo_whatsapp, listOf("whatsapp"), "Buscar\tctrl+f\nNova conversa\tctrl+n\nPróxima\tctrl+tab|ctrl+tab"),
             Programa("Arquivos", R.drawable.ic_folder, listOf("nautilus", "finder", "dolphin"), "Nova janela\tctrl+n\nBuscar\tctrl+f\nVoltar\talt+left|cmd+[\nSubir pasta\talt+up|cmd+up\nCopiar\tctrl+c\nColar\tctrl+v"))
@@ -39,7 +39,7 @@ class Programa(val nome: String, val icone: Int, private val ids: List<String>, 
 }
 
 /** O que está aberto no computador: janelas, sessões de agentes e terminais, cada um com a própria tela. */
-class Abertos(private val a: Activity, private val m: () -> Maquina, private val abrir: (String, Array<View>) -> Folha, private val fechar: () -> Unit, private val rodar: (String) -> Unit, private val verTudo: () -> Unit) {
+class Abertos(private val a: Activity, private val m: () -> Maquina, private val abrir: (String, Array<View>) -> Folha, private val fechar: () -> Unit, private val rodar: (String) -> Unit, private val aproxima: (List<Float>) -> Unit, private val pc: Computador, private val verTudo: () -> Unit) {
     private val ui = Handler(Looper.getMainLooper())
     private fun nota(s: String) = TextView(a).apply { text = s; textSize = 13f; setTextColor(Tom.APAGADO) }
     private fun coluna() = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
@@ -57,7 +57,7 @@ class Abertos(private val a: Activity, private val m: () -> Maquina, private val
     private fun desenha(c: LinearLayout, maq: Maquina, r: JSONObject) {
         c.removeAllViews()
         c.addView(grade(a, r.getJSONArray("janelas").itens().map { j -> val id = j.getString("id"); val app = j.getString("app"); val p = Programa.de(if (maq.pc) app else id)
-            Placa(a, p.nome.ifEmpty { app.substringAfterLast('.') }.let { if (it == "Terminal" && !maq.pc) app else it }).icone(if (p.nome == "Terminal" && !maq.pc) R.drawable.logo_iterm else p.icone, 24).apply { aceso = j.optBoolean("ativo"); contentDescription = "$text ${j.optString("titulo")}"; setOnClickListener { focar(maq, id, app, j.optString("titulo"), p) } } } +
+            Placa(a, p.nome.ifEmpty { app.substringAfterLast('.') }.let { if (it == "Terminal" && !maq.pc) app else it }).icone(if (p.nome == "Terminal" && !maq.pc) R.drawable.logo_iterm else p.icone, 24).apply { aceso = j.optBoolean("ativo"); contentDescription = "$text ${j.optString("titulo")}"; setOnClickListener { focar(maq, id, app, j.optString("titulo"), p, j.optJSONArray("area")?.let { x -> List(4) { x.optDouble(it).toFloat() } }) } } } +
             Placa(a, "Ver todas").icone(R.drawable.ic_layers, 24).apply { setOnClickListener { fechar(); verTudo() } }))
         c.poe(nota("Abrir para usar daqui"))
         val novos = Tira(a).apply { setPadding(0, 0, 0, 0) }
@@ -79,10 +79,13 @@ class Abertos(private val a: Activity, private val m: () -> Maquina, private val
     }
 
     // ---- controles próprios de cada programa
-    private fun focar(maq: Maquina, id: String, app: String, titulo: String, p: Programa) = maq.ponte.pede("/focar", "id" to id, falhou = ::avisa) { r -> if (r.optBoolean("ok")) controles(maq, app, titulo, p) else avisa("O computador não trouxe essa janela para a frente") }
+    private fun focar(maq: Maquina, id: String, app: String, titulo: String, p: Programa, area: List<Float>?) = maq.ponte.pede("/focar", "id" to id, falhou = ::avisa) { r -> if (r.optBoolean("ok")) { area?.let(aproxima); controles(maq, app, titulo, p) } else avisa("O computador não trouxe essa janela para a frente") }
     private fun controles(maq: Maquina, app: String, titulo: String, p: Programa) {
         val campo = Campo(a, "Escrever aqui dentro", "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT)
         val v = mutableListOf<View>(); if (titulo.isNotEmpty()) v += nota(titulo).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+        if (p.nome == "Spotify") { pc.volume()?.let { v += it }
+            fun b(i: Int, n: String, k: String) = Placa(a, "").icone(i, 26).apply { contentDescription = n; setOnClickListener { maq.ponte.pede("/musica", "acao" to k, falhou = ::avisa) } }
+            v += Grupo(a).apply { listOf(b(R.drawable.ic_skip_back, "Anterior", "anterior") to 1f, b(R.drawable.ic_play, "Tocar ou pausar", "tocar") to 1.6f, b(R.drawable.ic_skip_forward, "Próxima", "proxima") to 1f).forEach { (x, w) -> addView(x, LinearLayout.LayoutParams(0, 60.dp, w)) } } }
         v += grade(a, p.comandos(maq.pc).map { (n, k) -> Placa(a, n).icone(Maquina.icone(n, maq.pc), 22).apply { setOnClickListener { rodar(k) } } })
         v += campo
         v += dupla(Placa(a, "Só digitar").apply { setOnClickListener { rodar("'" + campo.limpo() + "'") } }, principal(a, "Enviar") { rodar("'" + campo.limpo() + "'; 120; return") })
@@ -111,6 +114,22 @@ class Abertos(private val a: Activity, private val m: () -> Maquina, private val
             ui.postDelayed({ busca() }, 4000) } }
         busca()
     }
+
+    // ---- pedidos rápidos e controle remoto
+    fun pedir() {
+        val maq = m(); val c = coluna().apply { poe(nota("Buscando…")) }; val f = abrir("Rodar um pedido no ${maq.nome}", arrayOf(c))
+        maq.ponte.pede("/agentes", falhou = { if (f.isShowing) { c.removeAllViews(); c.poe(nota(it)) } }) { r -> if (f.isShowing) {
+            c.removeAllViews(); val tem = r.getJSONArray("agentes").let { x -> List(x.length(), x::getString) }; if (tem.isEmpty()) { c.poe(nota("Nenhum agente instalado no ${maq.nome}")); return@pede }
+            val nomes = mapOf("claude" to "Claude", "codex" to "Codex", "gemini" to "Gemini"); var qual = maq.agente.takeIf { it in tem } ?: tem[0]; var pasta = r.getString("base")
+            c.poe(Segmentos(a, tem.map { nomes[it]!! }, tem.indexOf(qual)) { qual = tem[it]; maq.agente = qual })
+            val campo = Campo(a, "O que fazer", "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT); c.poe(campo)
+            c.poe(nota("Pasta")); val t = Tira(a).apply { setPadding(0, 0, 0, 0) }; val ps = listOf(pasta) + r.getJSONArray("pastas").let { x -> List(x.length(), x::getString) }.filter { it != pasta }; val bs = mutableListOf<Placa>()
+            ps.forEach { p -> t.fila.addView(Placa(a, p.substringAfterLast('/')).apply { aceso = p == pasta; setOnClickListener { pasta = p; bs.forEach { b -> b.aceso = b === this } }; bs += this }, LinearLayout.LayoutParams(-2, 48.dp)) }; c.poe(t)
+            c.poe(principal(a, "Rodar") { maq.ponte.pede("/rodar", "tipo" to qual, "pedido" to campo.texto, "pasta" to pasta, falhou = ::avisa) { terminal(maq, it.getString("id"), nomes[qual]!!) } })
+        } }
+    }
+    fun remoto(tipo: String, nome: String) { val maq = m(); maq.ponte.pede("/remoto", "tipo" to tipo, falhou = ::avisa) { r -> val id = r.getString("id")
+        if (id.isEmpty()) { fechar(); avisa("O controle remoto do $nome já está ligado no ${maq.nome}") } else { if (r.optBoolean("ja")) avisa("Já estava ligado"); terminal(maq, id, "$nome remoto") } } }
 
     // ---- terminal
     private fun terminal(maq: Maquina, id: String, nome: String) {
