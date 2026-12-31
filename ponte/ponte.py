@@ -6,7 +6,7 @@ Uso: ponte.py            serve
      ponte.py parear     libera um novo pareamento por 24 h
      ponte.py celular redmi-13c   diz qual aparelho do Tailscale pode entrar
      ponte.py pausa 60   desliga o Tailscale por 60 min (0 religa)"""
-import shlex, select, queue, ctypes, ctypes.util, glob, hmac, json, os, re, secrets, shutil, socket, struct, subprocess, sys, threading, time
+import base64, tempfile, shlex, select, queue, ctypes, ctypes.util, glob, hmac, json, os, re, secrets, shutil, socket, struct, subprocess, sys, threading, time
 from urllib.parse import unquote
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 MAC = sys.platform == "darwin"; CASA = os.path.expanduser("~"); PORTA = 8788
@@ -162,7 +162,7 @@ def musica():
     return {"musica": r[1], "artista": r[2], "tocando": r[0] == "Playing"} if len(r) == 3 and r[1] else {}
 def painel():
     r = {}
-    for k, f in (("cpu", uso), ("memoria", memoria), ("", bateria), ("", som), ("", brilho), ("", musica)):
+    for k, f in (("cpu", uso), ("memoria", memoria), ("", bateria), ("", som), ("", brilho), ("", musica), ("", rede)):
         try: v = f(); r.update({k: v} if k else v)
         except Exception as e: print("painel:", f.__name__, type(e).__name__, flush=True)
     if not MAC and (c := sorted(glob.glob("/sys/class/hwmon/hwmon*/name"), key=lambda n: le(n) != "coretemp")) and le(c[0]) == "coretemp": r["graus"] = int(le(os.path.dirname(c[0]) + "/temp1_input", "0")) // 1000
@@ -249,6 +249,171 @@ def nome_livre(n):
     n = re.sub(r"[^\w .()+-]", "_", os.path.basename(n)).strip(". ")[-120:] or "arquivo"; os.makedirs(RECEBIDOS, exist_ok=True); b, e = os.path.splitext(n); k = 1; f = os.path.join(RECEBIDOS, n)
     while os.path.exists(f): k += 1; f = os.path.join(RECEBIDOS, f"{b} ({k}){e}")
     return f
+
+# ---- rede e processos
+def wifi_mac():
+    m = re.search(r"Wi-Fi\nDevice: (\w+)", roda("networksetup", "-listallhardwareports").stdout); return m.group(1) if m else "en0"
+def rede():
+    if MAC: return {"wifi": roda("networksetup", "-getairportpower", wifi_mac()).stdout.strip().endswith("On")}
+    r = {"wifi": roda("nmcli", "-t", "radio", "wifi").stdout.strip() == "enabled"}
+    for l in roda("nmcli", "-t", "-f", "TYPE,NAME", "con", "show", "--active").stdout.splitlines():
+        if l.startswith("802-11-wireless:"): r["rede"] = l.split(":", 1)[1].replace("\\:", ":")
+    b = re.search(r"Powered: (\w+)", roda("bluetoothctl", "show", t=3).stdout)
+    if b: r["bluetooth"] = b.group(1) == "yes"
+    return r
+def poe_wifi(liga): return (roda("networksetup", "-setairportpower", wifi_mac(), "on" if liga else "off") if MAC else roda("nmcli", "radio", "wifi", "on" if liga else "off")).returncode == 0
+def muda_rede(d):
+    """Desligar o Wi-Fi corta o celular: a resposta sai antes e, se pedido, ele volta sozinho."""
+    if "wifi" in d:
+        if d["wifi"]: return {"ok": poe_wifi(True)}
+        threading.Timer(1.5, poe_wifi, (False,)).start(); v = max(0, min(120, int(d.get("volta", 5))))
+        if v: threading.Timer(1.5 + v * 60, poe_wifi, (True,)).start()
+        return {"ok": True}
+    if "bluetooth" in d and not MAC:
+        if d["bluetooth"]: roda("rfkill", "unblock", "bluetooth")
+        r = roda("bluetoothctl", "power", "on" if d["bluetooth"] else "off", t=6)
+        if "succeeded" not in r.stdout: raise ValueError("O Bluetooth não respondeu")
+        return {"ok": True}
+    raise ValueError("Este computador não aceita isso")
+# Encerrar um destes derruba a sessão ou a própria conexão com o celular.
+INTOCAVEIS = re.compile(r"(?i)^(systemd|\(sd-pam\)|dbus|hyprland|hyprlock|start-hyprland|uwsm|xwayland|xdg-|wayvnc|sshd|ssh-agent|tailscale|pipewire|wireplumber|qs$|quickshell|sddm|login|bash|zsh|fish|sh$|gvfs|at-spi|polkit|gnome-keyring|NetworkManager|launchd|WindowServer|loginwindow|Finder|Dock|SystemUIServer|ControlCenter|tela$|wf-recorder)")
+def meus():
+    r = []; daqui = {os.getpid(), os.getppid()}
+    for l in roda("ps", "-axo", "pid=,uid=,pcpu=,rss=,comm=").stdout.splitlines():
+        p = l.split(None, 4)
+        if len(p) < 5 or int(p[1]) != os.getuid() or int(p[0]) in daqui: continue
+        c = p[4]
+        if MAC:
+            if c.startswith(("/System/", "/usr/libexec/", "/usr/sbin/")): continue
+            m = re.search(r"/([^/]+)\.app/", c); c = m.group(1) if m else os.path.basename(c)
+        if not INTOCAVEIS.search(c): r.append((c, int(p[0]), float(p[2].replace(",", ".")), int(p[3]) * 1024))
+    return r
+def processos():
+    g = {}
+    for n, _, c, m in meus(): x = g.setdefault(n, {"nome": n, "n": 0, "cpu": 0, "mem": 0}); x["n"] += 1; x["cpu"] += c; x["mem"] += m
+    v = sorted(g.values(), key=lambda x: -x["mem"])[:25]
+    for x in v: x["cpu"] = round(x["cpu"] / os.cpu_count())
+    return v
+def encerrar(nome, forca=False):
+    ps = [p for n, p, _, _ in meus() if n == nome]
+    if not ps: raise ValueError("Esse programa já fechou")
+    for p in ps:
+        try: os.kill(p, 9 if forca else 15)
+        except ProcessLookupError: pass
+    for _ in range(15):
+        time.sleep(.2); r = [p for n, p, _, _ in meus() if n == nome and p in ps]
+        if not r: break
+    return {"restam": len(r)}
+
+# ---- arquivos do computador para o celular
+def conhecida(k, *outras):
+    d = "" if MAC else roda("xdg-user-dir", k).stdout.strip()
+    return next((p for p in (d, *(os.path.join(CASA, o) for o in outras)) if p and p != CASA and os.path.isdir(p)), "")
+def pastas(): return [(n, p) for n, p in (("Downloads", conhecida("DOWNLOAD", "Downloads")), ("Imagens", conhecida("PICTURES", "Pictures", "Imagens")), ("Mesa", conhecida("DESKTOP", "Desktop")), ("Documentos", conhecida("DOCUMENTS", "Documents")), ("Do celular", RECEBIDOS if os.path.isdir(RECEBIDOS) else "")) if p]
+def visivel(f):
+    """Só dentro da pasta do usuário e nunca em pasta ou arquivo oculto: é lá que ficam chaves e senhas."""
+    r = os.path.realpath(f); d = os.path.relpath(r, os.path.realpath(CASA)).split(os.sep)
+    if d[0] == ".." or (d != ["."] and any(x.startswith(".") for x in d)) or (MAC and d[0] == "Library"): raise ValueError("Essa pasta fica de fora")
+    return r
+def ficha(e): s = e.stat(); return {"nome": e.name, "f": e.path, "pasta": e.is_dir(), "n": s.st_size, "t": int(s.st_mtime)}
+def olha(p, fundo=0):
+    for e in os.scandir(p):
+        if e.name.startswith(".") or e.name.endswith((".part", ".crdownload", ".download", ".tmp")): continue
+        try:
+            visivel(e.path)
+            if e.is_file(): yield ficha(e)
+            elif fundo and not e.is_symlink() and not e.name.endswith("library"): yield from olha(e.path, fundo - 1)
+        except (OSError, ValueError): continue
+def recentes():
+    v = []; fora = []
+    for n, p in pastas():
+        try: v += olha(p, 1 if n == "Imagens" else 0)
+        except PermissionError: fora.append(n)
+    return {"itens": sorted(v, key=lambda x: -x["t"])[:40], "pastas": [{"nome": n, "f": p} for n, p in pastas()] + [{"nome": "Tudo", "f": CASA}], "aviso": f"O Mac não deixa a Ponte ver: {', '.join(fora)}. Libere em Privacidade, Acesso Total ao Disco." if fora else ""}
+def pasta(p):
+    p = visivel(p); v = []
+    try:
+        for e in os.scandir(p):
+            try: visivel(e.path); v.append(ficha(e))
+            except (OSError, ValueError): continue
+    except PermissionError: raise ValueError("O sistema não deixa a Ponte ver essa pasta")
+    return {"itens": sorted(v, key=lambda x: (not x["pasta"], -x["t"]))[:300], "f": p, "acima": os.path.dirname(p) if p != os.path.realpath(CASA) else ""}
+def mini(f):
+    f = visivel(f); d = os.path.join(tempfile.mkdtemp(prefix="mini"), "m.jpg")
+    try:
+        if MAC: roda("sips", "-s", "format", "jpeg", "-Z", "160", f, "--out", d)
+        else: roda("ffmpeg", "-v", "error", "-i", f, "-frames:v", "1", "-vf", "scale=160:160:force_original_aspect_ratio=increase,crop=160:160", d)
+        with open(d, "rb") as x: return {"jpg": base64.b64encode(x.read()).decode()}
+    except OSError: return {"jpg": ""}
+    finally: shutil.rmtree(os.path.dirname(d), True)
+def tira_print():
+    p = os.path.join(conhecida("PICTURES", "Pictures", "Imagens") or CASA, "Screenshots"); os.makedirs(p, exist_ok=True); f = os.path.join(p, time.strftime("Print %Y-%m-%d %H.%M.%S.png"))
+    if MAC: roda("screencapture", "-x", f)
+    else: roda("grim", f, env=grafico())
+    if not os.path.exists(f): raise ValueError("Não consegui tirar o print. No Mac, falta liberar a Gravação de Tela" if MAC else "Não consegui tirar o print")
+    with os.scandir(p) as d: return next(ficha(e) for e in d if e.path == f)
+
+# ---- celular aberto para os agentes deste computador, só enquanto a chave estiver ligada no aplicativo
+SOQ = os.path.join(TESTE or PASTA, "celular.sock"); fone = {}; vez_fone = threading.Lock()
+def atende(s):
+    """O celular liga para cá e fica na linha; nenhuma porta se abre nele."""
+    s.diz({"ok": True}); s.close_connection = True; s.connection.settimeout(200); eu = object(); fone.clear(); fone.update(s=s, eu=eu)
+    try:
+        while fone.get("eu") is eu: time.sleep(20); fone.get("eu") is eu and pergunta({"op": "vivo"})
+    except (OSError, ValueError): pass
+    finally:
+        if fone.get("eu") is eu: fone.clear()
+def pergunta(d):
+    with vez_fone:
+        s = fone.get("s")
+        if not s: raise ValueError("O celular não está aberto para agentes. Ligue em Controle, Ajustes, Agentes no celular")
+        try:
+            s.wfile.write(json.dumps(d).encode() + b"\n"); l = s.rfile.readline(4 << 20)
+            if not l: raise ConnectionResetError
+            r = json.loads(l)
+            if d["op"] == "baixar" and "n" in r:
+                f = nome_livre(r["nome"]); falta = r["n"]
+                with open(f, "xb") as x:
+                    while falta:
+                        b = s.rfile.read(min(falta, 1 << 18))
+                        if not b: raise ConnectionResetError
+                        x.write(b); falta -= len(b)
+                r = {"arquivo": f}
+            return r
+        except (OSError, ValueError): fone.clear(); raise ValueError("O celular saiu da linha")
+def balcao():
+    if os.path.exists(SOQ): os.remove(SOQ)
+    with socket.socket(socket.AF_UNIX) as x:
+        x.bind(SOQ); os.chmod(SOQ, 0o600); x.listen(4)
+        while True:
+            c, _ = x.accept()
+            def um(c=c):
+                with c:
+                    try: r = pergunta(json.loads(c.makefile().readline()))
+                    except Exception as e: r = {"erro": str(e)}
+                    try: c.sendall(json.dumps(r).encode() + b"\n")
+                    except OSError: pass
+            threading.Thread(target=um, daemon=True).start()
+AJUDA = """celular: mexe nos arquivos do celular do dono, enquanto ele deixar (Controle, Ajustes, Agentes no celular).
+  celular espaco             espaço livre e as pastas que mais ocupam
+  celular maiores [30]       os maiores arquivos
+  celular pasta [caminho]    o que há numa pasta (a raiz é o armazenamento do celular)
+  celular baixar <arquivo>   copia para a pasta "Do celular" deste computador
+  celular apagar <arq> ...   pede para apagar; só acontece se o dono confirmar na tela do celular"""
+def cli(a):
+    op = a[0] if a else "ajuda"
+    if op not in ("espaco", "maiores", "pasta", "baixar", "apagar") or (op in ("baixar", "apagar") and len(a) < 2): print(AJUDA); return 0 if op in ("ajuda", "-h", "--help") else 2
+    d = {"op": op, "n": int(a[1]) if op == "maiores" and len(a) > 1 else 30, "arquivos": a[1:] if op != "maiores" else []}
+    try:
+        with socket.socket(socket.AF_UNIX) as x: x.settimeout(240); x.connect(SOQ); x.sendall(json.dumps(d).encode() + b"\n"); r = json.loads(x.makefile().readline())
+    except (OSError, ValueError): r = {"erro": "A Ponte não está rodando neste computador"}
+    t = lambda n: next(f"{n / 1024 ** i:.1f} {u}".replace(".", ",") for i, u in ((3, "GB"), (2, "MB"), (1, "KB"), (0, "B")) if n >= 1024 ** i or not i)
+    if "erro" in r: print(r["erro"], file=sys.stderr); return 1
+    if "livre" in r: print(f"Livre: {t(r['livre'])} de {t(r['total'])}")
+    for i in r.get("itens", []): print(f"{t(i['n']):>10}  {i['f']}{'/' if i.get('pasta') else ''}")
+    for k in ("arquivo", "diz"):
+        if k in r: print(r[k])
+    return 0
 
 # ---- sessões de agentes
 def linhas(f, max_=3 << 20):
@@ -512,6 +677,8 @@ class Pedido(BaseHTTPRequestHandler):
             if not k or not hmac.compare_digest(k, s.headers.get("X-Chave", "")): return s.diz({"erro": "Sem pareamento"}, 401)
             if s.path == "/fio": return s.fio()
             if s.path == "/video": return transmite(s, d)
+            if s.path == "/celular": return atende(s)
+            if s.path == "/baixa": return s.baixa(d["f"])
             s.diz(s.recebe(n) if envio else s.faz(s.path, d))
         except (ValueError, KeyError) as e: s.diz({"erro": str(e)}, 400)
         except (BrokenPipeError, ConnectionResetError, TimeoutError): s.close_connection = True
@@ -527,6 +694,14 @@ class Pedido(BaseHTTPRequestHandler):
                     x.write(b); falta -= len(b)
         except BaseException: os.path.exists(f) and os.remove(f); raise
         return {"arquivo": f, "copiou": tipo in ("image/png", "image/jpeg") and n < 40 << 20 and poe_imagem(f, tipo)}
+    def baixa(s, f):
+        f = visivel(f)
+        try: x = open(f, "rb")
+        except OSError: raise ValueError("Não consegui abrir esse arquivo")
+        with x:
+            n = os.fstat(x.fileno()).st_size; s.send_response(200); s.send_header("Content-Length", str(n)); s.end_headers()
+            while n and (b := x.read(min(n, 1 << 18))): s.wfile.write(b); n -= len(b)
+        if n: s.close_connection = True
     def fio(s):
         ok = ROLA.abre(); s.diz({"rola": ok}); s.close_connection = True
         while ok:
@@ -540,6 +715,13 @@ class Pedido(BaseHTTPRequestHandler):
         if r == "/ajusta": return ajusta(d)
         if r == "/musica": return toca(d["acao"])
         if r == "/energia": return energia(d["acao"])
+        if r == "/rede": return muda_rede(d)
+        if r == "/processos": return {"itens": processos()}
+        if r == "/encerrar": return encerrar(d["nome"], bool(d.get("forca")))
+        if r == "/recentes": return recentes()
+        if r == "/pasta": return pasta(d["f"])
+        if r == "/mini": return mini(d["f"])
+        if r == "/print": return tira_print()
         if r == "/acordar": return acordar(d["macs"])
         if r == "/pega": return {"texto": pega()}
         if r == "/poe": poe(d["texto"].encode()); return {"ok": True}
@@ -561,6 +743,7 @@ class Pedido(BaseHTTPRequestHandler):
         raise ValueError("Pedido desconhecido")
 def serve():
     if not conf().get("chave") and "parear" not in conf(): conf(parear=time.time() + 86400)
+    threading.Thread(target=balcao, daemon=True).start()
     if not TESTE: threading.Thread(target=vigia, daemon=True).start()
     while True:
         try:
@@ -572,6 +755,7 @@ if __name__ == "__main__":
     a = sys.argv[1:]
     if not a: serve()
     elif a[0] == "celular": conf(celular=a[1], parear=time.time() + 86400); print("Só", a[1], "entra. Pareamento liberado por 24 h.")
+    elif a[0] == "cel": sys.exit(cli(a[1:]))
     elif a[0] == "parear": conf(parear=time.time() + 86400); print("Pareamento liberado por 24 h: abra o Controle no celular.")
     elif a[0] == "pausa":
         m = int(a[1]) if len(a) > 1 else 60

@@ -21,14 +21,17 @@ class Ponte(private val m: Maquina) {
     private fun manda(s: Socket, rota: String, corpo: ByteArray, chave: String) {
         s.getOutputStream().write("POST $rota HTTP/1.1\r\nHost: ponte\r\nX-Controle: 1\r\nX-Chave: $chave\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: ${corpo.size}\r\n\r\n".toByteArray() + corpo)
     }
-    private fun le(s: Socket): Pair<Int, JSONObject> {
-        val e = s.getInputStream()
+    private fun cabeca(e: java.io.InputStream): Pair<Int, Long> {
         fun linha(): String { val b = StringBuilder(); while (true) { val c = e.read(); if (c < 0) throw IOException("Conexão caiu"); if (c == 10) return b.toString().trim(); b.append(c.toChar()) } }
-        val cod = linha().split(' ').getOrNull(1)?.toIntOrNull() ?: throw IOException("Resposta estranha"); var n = 0
-        while (true) { val l = linha(); if (l.isEmpty()) break; if (l.startsWith("content-length:", true)) n = l.substringAfter(':').trim().toInt() }
-        val b = ByteArray(n.coerceIn(0, 4 shl 20)); var i = 0
+        val cod = linha().split(' ').getOrNull(1)?.toIntOrNull() ?: throw IOException("Resposta estranha"); var n = 0L
+        while (true) { val l = linha(); if (l.isEmpty()) break; if (l.startsWith("content-length:", true)) n = l.substringAfter(':').trim().toLong() }
+        return cod to n
+    }
+    private fun le(s: Socket): Pair<Int, JSONObject> { val e = s.getInputStream(); val (c, n) = cabeca(e); return c to corpo(e, n) }
+    private fun corpo(e: java.io.InputStream, n: Long): JSONObject {
+        val b = ByteArray(n.coerceIn(0, 4L shl 20).toInt()); var i = 0
         while (i < b.size) { val k = e.read(b, i, b.size - i); if (k < 0) throw IOException("Conexão caiu"); i += k }
-        return cod to JSONObject(b.decodeToString())
+        return JSONObject(b.decodeToString())
     }
     @Synchronized private fun chave(velha: String?): String {
         m.chave?.let { if (it != velha) return it }
@@ -60,6 +63,12 @@ class Ponte(private val m: Maquina) {
             while (foi < tamanho) { val n = dados.read(b, 0, minOf(b.size.toLong(), tamanho - foi).toInt()); if (n < 0) throw IOException("O arquivo acabou antes da hora"); o.write(b, 0, n); foi += n; val p = (foi * 100 / tamanho).toInt(); if (p != antes) { antes = p; andou(p) } }
             val (c, r) = le(s); if (c != 200) throw IOException(r.optString("erro", "Falhou")); return r
         }
+    }
+    /** Traz um arquivo do computador. Chamar fora da tela principal. */
+    fun baixa(f: String, saida: java.io.OutputStream, andou: (Int) -> Unit) = abre(4000).use { s ->
+        s.soTimeout = 60000; manda(s, "/baixa", JSONObject().put("f", f).toString().toByteArray(), chave(null)); val e = s.getInputStream(); val (c, n) = cabeca(e); if (c != 200) throw IOException(corpo(e, n).optString("erro", "Falhou"))
+        val b = ByteArray(1 shl 16); var foi = 0L; var antes = -1
+        while (foi < n) { val k = e.read(b, 0, minOf(b.size.toLong(), n - foi).toInt()); if (k < 0) throw IOException("Conexão caiu"); saida.write(b, 0, k); foi += k; val p = (foi * 100 / n).toInt(); if (p != antes) { antes = p; andou(p) } }
     }
     // ---- fio da rolagem
     private val passos = LinkedBlockingQueue<String>(); @Volatile private var vez = 0

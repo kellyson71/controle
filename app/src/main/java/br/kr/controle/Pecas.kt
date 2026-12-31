@@ -11,14 +11,11 @@ import android.widget.*
 import androidx.core.widget.NestedScrollView
 import com.google.android.material.bottomsheet.*
 import com.google.android.material.button.*
-import com.google.android.material.materialswitch.MaterialSwitch
-import com.google.android.material.slider.*
 import com.google.android.material.textfield.*
 
-// As peças vêm prontas do Material 3 Expressive (biblioteca do Google). Aqui só entram cor, som e o jeito de tecla.
+// Teclas, folhas e campos vêm do Material 3 Expressive (biblioteca do Google). Seletor, chave, régua, medidor e
+// entradas animadas são os do React Bits, em Bits.kt.
 private fun lista(c: Int) = ColorStateList.valueOf(c)
-private val LIGADO = intArrayOf(android.R.attr.state_checked)
-private fun duas(sim: Int, nao: Int) = ColorStateList(arrayOf(LIGADO, intArrayOf()), intArrayOf(sim, nao))
 
 /** Tecla: muda de forma ao apertar e, dentro de um [Grupo], empurra as vizinhas. */
 @SuppressLint("ClickableViewAccessibility")
@@ -56,7 +53,7 @@ open class Placa(c: Context, s: String) : MaterialButton(c, null, R.attr.teclaSt
     private fun larga() { if (!preso) return; preso = false; removeCallbacks(denovo); aoApertar?.invoke(false) }
     override fun onDetachedFromWindow() { larga(); super.onDetachedFromWindow() }
 }
-fun principal(c: Context, s: String, fn: () -> Unit) = Placa(c, s).apply { cor = Tom.AMARELO; som = Sente::confirma; textSize = 16f; minimumHeight = 56.dp; setPadding(28.dp, 0, 28.dp, 0); setOnClickListener { fn() } }
+fun principal(c: Context, s: String, fn: () -> Unit) = Estrela(c, s).apply { cor = Tom.AMARELO; som = Sente::confirma; textSize = 16f; minimumHeight = 56.dp; setPadding(28.dp, 0, 28.dp, 0); setOnClickListener { fn() } }
 
 /** Fileira em que a tecla apertada cresce e as do lado cedem. */
 class Grupo(c: Context) : MaterialButtonGroup(c) { init { spacing = 6.dp; isBaselineAligned = false } }
@@ -70,40 +67,6 @@ fun grade(c: Context, itens: List<View>) = LinearLayout(c).apply {
 /** Fileira que rola para o lado. */
 class Tira(c: Context) : HorizontalScrollView(c) { val fila = Grupo(c); init { isHorizontalScrollBarEnabled = false; clipToPadding = false; setPadding(8.dp, 6.dp, 8.dp, 0); addView(fila) } }
 
-/** Escolha única em botões ligados. */
-class Segmentos(c: Context, itens: List<String>, atual: Int, icones: List<Int> = emptyList(), soIcone: Boolean = false, muda: (Int) -> Unit) : MaterialButtonToggleGroup(c) {
-    private val botoes = itens.mapIndexed { i, s -> MaterialButton(c, null, R.attr.segmentoStyle).apply { id = View.generateViewId(); text = if (soIcone) "" else s; contentDescription = s; isCheckable = true; isSingleLine = true; insetTop = 0; insetBottom = 0; minWidth = 0; minimumWidth = 0; textSize = 14f; setPadding(8.dp, 0, 8.dp, 0)
-        icones.getOrNull(i)?.let { icon = c.getDrawable(it)!!.mutate(); iconSize = 18.dp; iconPadding = if (soIcone) 0 else 6.dp; if (soIcone) iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START } } }
-    init {
-        if (soIcone) botoes.forEach { it.minimumHeight = 0; it.minHeight = 0 }; isSingleSelection = true; isSelectionRequired = true; spacing = 3.dp; pinta()
-        botoes.forEach { addView(it, LinearLayout.LayoutParams(-2, if (soIcone) 40.dp else 48.dp, 1f)) }; check(botoes[atual].id)
-        addOnButtonCheckedListener { _, id, sim -> if (sim) { Sente.escolhe(); muda(botoes.indexOfFirst { it.id == id }); pinta() } }
-    }
-    private fun pinta() = botoes.forEach { it.backgroundTintList = duas(Tom.DESTAQUE, Tom.TRILHO); val t = duas(Tom.ESCURO, Tom.APAGADO); it.setTextColor(t); it.iconTint = t }
-}
-
-/** Chave liga e desliga. Com ícone, ele vai dentro do botão. */
-@SuppressLint("ViewConstructor")
-class Chave(c: Context, rotulo: String, ligado: Boolean, icone: Int = 0, private val muda: (Boolean) -> Unit) : MaterialSwitch(c) {
-    private var calada = false
-    init {
-        isChecked = ligado; minimumHeight = 48.dp; textSize = 15f; setTextColor(Tom.TINTA); contentDescription = rotulo; pinta()
-        if (icone != 0) thumbIconDrawable = c.getDrawable(icone)!!.mutate() else text = rotulo
-        setOnCheckedChangeListener { _, x -> if (!calada) { Sente.chave(x); muda(x) } }
-    }
-    private fun pinta() { trackTintList = duas(Tom.DESTAQUE, Tom.TRILHO); thumbTintList = duas(Tom.ESCURO, Tom.APAGADO); thumbIconTintList = duas(Tom.DESTAQUE, Tom.TRILHO); trackDecorationTintList = duas(Tom.DESTAQUE, Tom.LINHA) }
-    fun por(x: Boolean) { calada = true; isChecked = x; calada = false; pinta() }
-}
-
-/** Régua com um "tec" a cada marca. */
-fun regua(c: Context, nome: String, min: Float, max: Float, valor: Float, muda: (Float) -> Unit) = Slider(c).apply {
-    contentDescription = nome; valueFrom = min; valueTo = max; value = valor.coerceIn(min, max); labelBehavior = LabelFormatter.LABEL_GONE
-    trackActiveTintList = lista(Tom.DESTAQUE); trackInactiveTintList = lista(Tom.TRILHO); thumbTintList = lista(Tom.TINTA)
-    fun marca(v: Float): Int { return ((v - min) / (max - min) * 16).toInt() }
-    var antes = marca(value)
-    addOnChangeListener { _, v, dedo -> if (dedo) { val m = marca(v); if (m != antes) { antes = m; Sente.passo() }; muda(v) } }
-}
-
 @SuppressLint("ViewConstructor")
 class Campo(c: Context, dica: String, valor: String, tipo: Int = InputType.TYPE_CLASS_TEXT) : TextInputLayout(c) {
     private val dentro = TextInputEditText(context).apply { inputType = tipo; setText(valor); textSize = 16f; setTextColor(Tom.TINTA); isSingleLine = true }
@@ -111,6 +74,8 @@ class Campo(c: Context, dica: String, valor: String, tipo: Int = InputType.TYPE_
     fun limpa() { dentro.setText("") }
     init { hint = dica; addView(dentro, LinearLayout.LayoutParams(-1, -2)); if (tipo and InputType.TYPE_TEXT_VARIATION_PASSWORD != 0) endIconMode = END_ICON_PASSWORD_TOGGLE }
 }
+
+fun buscando(c: Context) = TextoVivo(c).apply { textSize = 14f; setTextColor(Tom.APAGADO); mostra("Buscando…"); brilha = true }
 
 /** Folha que sobe de baixo e fecha arrastando. */
 class Folha(c: Context, titulo: String, vararg itens: View) : BottomSheetDialog(c) {
@@ -123,7 +88,7 @@ class Folha(c: Context, titulo: String, vararg itens: View) : BottomSheetDialog(
             setOnApplyWindowInsetsListener { v, i -> v.setPadding(0, 0, 0, (i.getInsets(WindowInsets.Type.ime()).bottom - i.getInsets(WindowInsets.Type.navigationBars()).bottom).coerceAtLeast(0)); i } })
         @Suppress("DEPRECATION") window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         behavior.skipCollapsed = true; behavior.state = BottomSheetBehavior.STATE_EXPANDED
-        setOnShowListener { Sente.abre() }; setOnDismissListener { Sente.fecha() }
+        setOnShowListener { Sente.abre() }; entra(coluna, 2); setOnDismissListener { Sente.fecha() }
     }
     fun fechar() { currentFocus?.let { context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(it.windowToken, 0) }; dismiss() }
 }

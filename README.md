@@ -5,6 +5,9 @@ Aplicativo Android que usa o celular como touchpad, teclado e painel de um Mac e
 - Touchpad com rolagem contínua e embalo, rodinha, teclado, texto ditado e atalhos editáveis.
 - Tela do computador em vídeo H.264 feito pelo chip gráfico, com resolução que acompanha a rede (432p a 1080p). Sem a ponte, por VNC.
 - Em pé, a imagem ampliada usa a tela toda e passa por trás dos botões; dá para clicar direto nela.
+- Arquivos recentes do computador, com miniatura: um toque baixa para o celular.
+- Painel com processos, Wi-Fi e Bluetooth.
+- Opcional e desligado por padrão: agentes do computador veem os arquivos do celular por 1 hora (comando `celular`). Apagar sempre pede confirmação na tela.
 - Bateria, uso, volume, brilho e música do computador; suspender, bloquear e ligar de novo pela rede.
 - Copiar e colar entre os dois, fotos e arquivos pelo Compartilhar do Android, e um widget.
 - Pedido rápido a um agente de terminal e controle remoto do Claude Code e do Codex.

@@ -4,6 +4,7 @@
 set -e; cd "$(dirname "$0")"; D=~/.local/share/controle-ponte; mkdir -p "$D" ~/.local/bin; chmod 700 "$D"; install -m 755 ponte.py "$D/ponte.py"
 if [ -n "$1" ]; then python3 "$D/ponte.py" celular "$1"; fi
 printf '#!/bin/sh\nexec /usr/bin/python3 "$HOME/.local/share/controle-ponte/ponte.py" pausa "$@"\n' > ~/.local/bin/ts-pausa; chmod 755 ~/.local/bin/ts-pausa
+printf '#!/bin/sh\nexec /usr/bin/python3 "$HOME/.local/share/controle-ponte/ponte.py" cel "$@"\n' > ~/.local/bin/celular; chmod 755 ~/.local/bin/celular
 if [ "$(uname)" = Darwin ]; then
   # Só recompila se mudou: um programa novo perde a permissão de gravar a tela.
   if ! cmp -s tela.swift "$D/tela.swift" || [ ! -x "$D/tela" ]; then swiftc -O tela.swift -o "$D/tela" && cp tela.swift "$D/tela.swift"; fi

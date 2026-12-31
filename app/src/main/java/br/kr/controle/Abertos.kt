@@ -50,7 +50,7 @@ class Abertos(private val a: Activity, private val m: () -> Maquina, private val
     private fun tempo(s: Int) = when { s < 60 -> "agora"; s < 3600 -> "há ${s / 60} min"; s < 86400 -> "há ${s / 3600} h"; else -> "há ${s / 86400} d" }
 
     fun mostra() {
-        val c = coluna().apply { poe(nota("Buscando…")) }; val maq = m()
+        val c = coluna().apply { poe(buscando(a)) }; val maq = m()
         val f = abrir("Abertos no ${maq.nome}", arrayOf(c))
         maq.ponte.pede("/estado", falhou = { if (f.isShowing) { c.removeAllViews(); c.poe(nota("$it.\nO touchpad e os atalhos continuam funcionando.")); c.poe(Placa(a, "Ver as janelas na tela").apply { setOnClickListener { fechar(); verTudo() } }) } }) { r -> if (f.isShowing) desenha(c, maq, r) }
     }
@@ -117,7 +117,7 @@ class Abertos(private val a: Activity, private val m: () -> Maquina, private val
 
     // ---- pedidos rápidos e controle remoto
     fun pedir() {
-        val maq = m(); val c = coluna().apply { poe(nota("Buscando…")) }; val f = abrir("Rodar um pedido no ${maq.nome}", arrayOf(c))
+        val maq = m(); val c = coluna().apply { poe(buscando(a)) }; val f = abrir("Rodar um pedido no ${maq.nome}", arrayOf(c))
         maq.ponte.pede("/agentes", falhou = { if (f.isShowing) { c.removeAllViews(); c.poe(nota(it)) } }) { r -> if (f.isShowing) {
             c.removeAllViews(); val tem = r.getJSONArray("agentes").let { x -> List(x.length(), x::getString) }; if (tem.isEmpty()) { c.poe(nota("Nenhum agente instalado no ${maq.nome}")); return@pede }
             val nomes = mapOf("claude" to "Claude", "codex" to "Codex", "gemini" to "Gemini"); var qual = maq.agente.takeIf { it in tem } ?: tem[0]; var pasta = r.getString("base")

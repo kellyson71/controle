@@ -4,6 +4,10 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <queries><package android:name="com.tailscale.ipn" /><package android:name="br.kr.olho" /></queries>
     <application android:allowBackup="false" android:enableOnBackInvokedCallback="false" android:label="Controle" android:icon="@mipmap/icone" android:theme="@style/Tema"
         android:hardwareAccelerated="true" android:supportsRtl="false">
@@ -27,6 +31,8 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+        <service android:name=".Acesso" android:exported="false" android:foregroundServiceType="dataSync" />
+        <activity android:name=".Pergunta" android:exported="false" android:theme="@style/Tema.Envia" android:excludeFromRecents="true" android:taskAffinity="" android:label="Pedido de um agente" />
         <receiver android:name=".Widget" android:exported="false" android:label="Controle">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget" />

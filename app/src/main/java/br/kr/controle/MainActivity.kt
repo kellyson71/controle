@@ -25,7 +25,7 @@ class MainActivity : Activity() {
     private var superficie: Surface? = null
     private var video: Video? = null
     private lateinit var pc: Computador
-    private lateinit var situacao: TextView
+    private lateinit var arquivos: Arquivos
     private var topo: View? = null
     private var pe: View? = null
     private lateinit var falhaLigar: Placa
@@ -61,8 +61,8 @@ class MainActivity : Activity() {
             override fun onSurfaceTextureSizeChanged(t: android.graphics.SurfaceTexture, w: Int, h: Int) {}
             override fun onSurfaceTextureDestroyed(t: android.graphics.SurfaceTexture): Boolean { pararVideo(); superficie?.release(); superficie = null; return true }
             override fun onSurfaceTextureUpdated(t: android.graphics.SurfaceTexture) {} } }
-        situacao = TextView(this).apply { textSize = 12.5f; setTextColor(Tom.TINTA); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; gravity = Gravity.CENTER_VERTICAL; setPadding(8.dp, 0, 0, 0); contentDescription = "Situação do computador"; setOnClickListener { Sente.tecla(); pc.mostra() } }
-        pc = Computador(this, { m }, { t, v -> abrir(t, *v); painel!! }, ::fechar, { r -> situacao.text = r?.let(pc::resumo) ?: m.nome }, ::escolherArquivo, { video?.resumo.orEmpty() })
+        arquivos = Arquivos(this, { m }) { t, v -> abrir(t, *v); painel!! }
+        pc = Computador(this, { m }, { t, v -> abrir(t, *v); painel!! }, ::fechar, ::escolherArquivo, arquivos::mostra, { video?.resumo.orEmpty() })
         abertos = Abertos(this, { m }, { t, v -> abrir(t, *v); painel!! }, ::fechar, ::rodar, { r -> toque.aproxima(r[0], r[1], r[2], r[3]) }, pc) { rodar(m.janelas) }
         lig = Ligacao(applicationContext, toque, ::mudou)
         roda = Roda(this, { rolo }, { toque.doMeio() })
@@ -110,7 +110,7 @@ class MainActivity : Activity() {
     }
     private fun solta(nome: String, k: Int) = botao(nome) {}.apply { repete = { tecla(k) } }
     private fun setas() = Setas(this) { tecla(0xff51 + it) }
-    private fun seletor() = Segmentos(this, aj.maquinas.map { it.nome }, aj.atual, listOf(R.drawable.logo_apple, if ("cachy" in aj.maquinas[1].nome.lowercase()) R.drawable.logo_cachyos else R.drawable.ic_monitor), !deitado) { aj.atual = it; trocar() }
+    private fun seletor() = Segmentos(this, aj.maquinas.map { it.nome }, aj.atual, listOf(R.drawable.logo_apple, if ("cachy" in aj.maquinas[1].nome.lowercase()) R.drawable.logo_cachyos else R.drawable.ic_monitor)) { aj.atual = it; trocar() }
     private fun verTela() = Chave(this, "Tela", aj.tela, R.drawable.ic_monitor, ::mostrarTela)
     private fun mostrarTela(x: Boolean) { aj.tela = x; toque.tela = x; lupa.aceso = false; if (x) { lig.rfb?.ver(true); ligarVideo() } else { pararVideo(); lig.rfb?.ver(false) } }
     private fun nav(r: Int, nome: String, fn: () -> Unit) = botao(nome) { fn() }.icone(r)
@@ -141,7 +141,7 @@ class MainActivity : Activity() {
             val p = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false }
             fun linha(alt: Int, vararg v: Pair<View, Float>) = Grupo(this).apply { v.forEach { (x, peso) -> addView(x, LinearLayout.LayoutParams(0, alt.dp, peso)) }; p.addView(this, LinearLayout.LayoutParams(-1, -2).apply { setMargins(margem, 6.dp, margem, 0) }) }
             val botaoTela = Placa(this, "").icone(R.drawable.ic_monitor, 20).apply { contentDescription = "Tela"; aceso = aj.tela; minHeight = 0; minimumHeight = 0; layoutParams = lp(44.dp, 38.dp, dir = 0); setOnClickListener { mostrarTela(!aj.tela); aceso = aj.tela } }.also { b -> pintarTela = { b.aceso = aj.tela } }
-            topo = fila(seletor().apply { layoutParams = lp(92.dp, 40.dp, dir = 0) }, situacao.also { tira(it) }.apply { layoutParams = lp(0, 40.dp, 1f, 0) }, botaoTela, icone(R.drawable.ic_sliders_horizontal, "Ajustes") { ajustes() }.apply { layoutParams = lp(40.dp, 44.dp, dir = 0) }, icone(R.drawable.ic_log_out, "Sair de tudo") { sairDeTudo() }.apply { layoutParams = lp(40.dp, 44.dp, dir = 0) }).apply { setPadding(8.dp, 0, 2.dp, 0) }
+            topo = fila(seletor().apply { minimumHeight = 0; layoutParams = lp(0, 40.dp, 1f, 8) }, botaoTela, icone(R.drawable.ic_gauge, "Painel do computador") { Sente.tecla(); pc.mostra() }.apply { layoutParams = lp(40.dp, 44.dp, dir = 0) }, icone(R.drawable.ic_sliders_horizontal, "Ajustes") { ajustes() }.apply { layoutParams = lp(40.dp, 44.dp, dir = 0) }, icone(R.drawable.ic_log_out, "Sair de tudo") { sairDeTudo() }.apply { layoutParams = lp(40.dp, 44.dp, dir = 0) }).apply { setPadding(8.dp, 0, 2.dp, 0) }
             embaixo = listOf(linha(52, esc to 1f, solta("Tab", Teclas.TAB) to 1f, setas() to 1.9f, apaga to 1f, enter to 1.35f), linha(56, *navs.map { it to 1f }.toTypedArray()).apply { (layoutParams as LinearLayout.LayoutParams).bottomMargin = 8.dp })
             p.addView(caixa, LinearLayout.LayoutParams(-1, -2).apply { setMargins(margem, 8.dp, margem, 8.dp) }); p.addView(teclas, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 8.dp })
             area.addView(topo, FrameLayout.LayoutParams(-1, 44.dp, Gravity.TOP)); area.addView(p, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)); pe = p
@@ -180,7 +180,7 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION") private fun escolherArquivo() = startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), 7)
     /** Solta tudo: desliga o Tailscale do celular e fecha o app. Ao abrir de novo, ele liga sozinho. */
     private fun sairDeTudo() {
-        painel?.dismiss(); pararVideo(); pc.desliga(); lig.parar(); aj.maquinas.forEach { it.ponte.desliga() }; ligada = false
+        painel?.dismiss(); Acesso.desliga(this); pararVideo(); pc.desliga(); lig.parar(); aj.maquinas.forEach { it.ponte.desliga() }; ligada = false
         sendBroadcast(Intent("com.tailscale.ipn.DISCONNECT_VPN").setClassName("com.tailscale.ipn", "com.tailscale.ipn.IPNReceiver"))
         Toast.makeText(applicationContext, "Tailscale desligado", Toast.LENGTH_SHORT).show(); finishAndRemoveTask()
     }
@@ -270,7 +270,7 @@ class MainActivity : Activity() {
         val v = mutableListOf<View>()
         if (deitado) v += fila(seletor().apply { layoutParams = lp(0, 48.dp, 1f, 14) }, verTela().apply { layoutParams = lp(-2, 48.dp, dir = 6) }, icone(R.drawable.ic_sliders_horizontal, "Ajustes") { ajustes() })
         pc.volume()?.let { v += it }
-        v += grade(this, listOf(botao("Rodar um pedido") { abertos.pedir() }.icone(R.drawable.ic_terminal, 24), botao("Claude remoto") { abertos.remoto("claude", "Claude") }.icone(R.drawable.logo_claude_code, 24), botao("Codex remoto") { abertos.remoto("codex", "Codex") }.icone(R.drawable.logo_codex, 24), botao("Mandar arquivo") { fechar(); escolherArquivo() }.icone(R.drawable.ic_image_up, 24)))
+        v += grade(this, listOf(botao("Rodar um pedido") { abertos.pedir() }.icone(R.drawable.ic_terminal, 24), botao("Claude remoto") { abertos.remoto("claude", "Claude") }.icone(R.drawable.logo_claude_code, 24), botao("Codex remoto") { abertos.remoto("codex", "Codex") }.icone(R.drawable.logo_codex, 24), botao("Baixar arquivo") { arquivos.mostra() }.icone(R.drawable.ic_download, 24)))
         v += nota("Abrir"); v += grade(this, do_(0).map(::tile)); if (do_(1).isNotEmpty()) { v += nota("Meus textos"); v += recados }
         v += nota("No computador"); v += grade(this, do_(2).map(::tile) + botao("Novo") { editar(-1) }.icone(R.drawable.ic_plus, 24))
         do_(3).takeIf { it.isNotEmpty() }?.let { v += nota("Som"); v += grade(this, it.map(::tile)) }
@@ -296,6 +296,7 @@ class MainActivity : Activity() {
             nota("Botões de volume do celular"), (if (m.pc) listOf("Som do PC", "Rolar", "Normal") else listOf("Rolar", "Normal")).let { o -> val d = 3 - o.size; Segmentos(this, o, (m.volume - d).coerceAtLeast(0)) { m.volume = it + d } }.apply { minimumHeight = 48.dp },
             Chave(this, "Inverter a rolagem", aj.inverte) { aj.inverte = it }, Chave(this, "Rodinha do lado esquerdo", aj.canhoto) { aj.canhoto = it; fechar(); montar() },
             Chave(this, "Sons", aj.som) { aj.som = it; Sente.som = it }, Chave(this, "Vibração", aj.vibra) { aj.vibra = it; Sente.vibra = it },
+            Chave(this, "Agentes no celular (1 hora)", Acesso.ligado) { x -> fechar(); if (x) abrirAcesso() else { Acesso.desliga(this); dizer("Agentes sem acesso ao celular") } },
             item("Login do ${m.nome}") { entrar() },
             item("Restaurar atalhos do ${m.nome}") { m.atalhos = (if (m.pc) Maquina.PC else Maquina.MAC).lines().map { it.split('\t').let { p -> p[0] to p[1] } }; arrumarMaquina(); fechar() },
             item("Versão ${BuildConfig.VERSION_NAME}: procurar atualização") { fechar(); dizer("Procurando atualização…"); atualiza.procura(true) { v, u -> if (v.isEmpty()) dizer("Você já está na mais nova") else oferecer(v, u) } },
@@ -303,6 +304,12 @@ class MainActivity : Activity() {
             item("Abrir o Tailscale") { fechar(); packageManager.getLaunchIntentForPackage("com.tailscale.ipn")?.let(::startActivity) })
         if (!m.pc) { val k = intArrayOf(Teclas.SUPER, 0xffe7, Teclas.ALT); v += nota("Command enviado como (mude se Cmd não funcionar)"); v += Segmentos(this, listOf("Super", "Meta", "Alt"), k.indexOf(m.comando).coerceAtLeast(0)) { m.comando = k[it] }.apply { minimumHeight = 48.dp } }
         abrir("Ajustes", *v.toTypedArray())
+    }
+    /** Nada disso roda enquanto a chave estiver desligada. */
+    private fun abrirAcesso() {
+        fun pronto() { fechar(); if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED && android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 8); Acesso.liga(this); dizer("Agentes com acesso por 1 hora") }
+        abrir("Agentes no celular", nota("Por 1 hora, agentes nos seus computadores podem listar os arquivos deste celular e copiar para lá. Para apagar, cada pedido espera o seu toque aqui. O comando no terminal é: celular."),
+            if (Acesso.permitido) principal("Ligar por 1 hora") { pronto() } else principal("Permitir acesso aos arquivos") { fechar(); startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, android.net.Uri.parse("package:$packageName"))); Toast.makeText(this, "Libere, volte e ligue a chave de novo", Toast.LENGTH_LONG).show() }, item("Agora não") { fechar() })
     }
     private fun editar(i: Int) {
         val lista = m.atalhos; val a = lista.getOrNull(i)

@@ -18,7 +18,7 @@ if "1" in PARTE:
 if "2" in PARTE:
     toca("Tela"); time.sleep(2); foto("v3-tela"); foto("v3-tela"); toca("Ampliar"); time.sleep(1.2); foto("v4-lupa")
     n = len(eventos()); sh("input", "tap", "200", "700"); time.sleep(.3); print("tocar na imagem clica ali:", novos(n)); n = len(eventos()); sh("input", "swipe", "500", "900", "200", "700", "300"); time.sleep(.4); foto("v4b-passeio"); print("arrastar ampliado não mexe no mouse:", novos(n)); toca("Ampliar"); time.sleep(.6)
-    toca("Situação do computador"); time.sleep(1.2); foto("v5b-pc"); sh("input", "keyevent", "4"); time.sleep(.4)
+    toca("Painel do computador"); time.sleep(1.2); foto("v5b-pc"); sh("input", "keyevent", "4"); time.sleep(.4)
     toca("Atalhos"); time.sleep(.9); foto("v5-menu"); sh("input", "keyevent", "4"); time.sleep(.4)
     sh("settings", "put", "system", "user_rotation", "1"); time.sleep(2); foto("v6-deitado"); sh("settings", "put", "system", "user_rotation", "0"); time.sleep(1.5)
     toca("Teclado"); time.sleep(1); foto("v7-teclado"); sh("input", "keyevent", "4"); time.sleep(.6); foto("v8-volta")
