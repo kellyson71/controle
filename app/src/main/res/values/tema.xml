@@ -1,0 +1,27 @@
+<resources>
+    <color name="fundo">#202B2F</color>
+    <attr name="teclaStyle" format="reference" />
+    <attr name="segmentoStyle" format="reference" />
+    <style name="Tema" parent="Theme.Material3Expressive.Dark.NoActionBar">
+        <item name="android:windowBackground">@color/fundo</item>
+        <item name="android:windowSplashScreenBackground">@color/fundo</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@color/fundo</item>
+        <item name="elevationOverlayEnabled">false</item>
+        <item name="colorPrimary">#F6C433</item>
+        <item name="colorOnPrimary">#141B1E</item>
+        <item name="colorSecondaryContainer">#33434A</item>
+        <item name="colorOnSecondaryContainer">#F3F0E7</item>
+        <item name="colorSurface">#202B2F</item>
+        <item name="colorSurfaceContainerLow">#202B2F</item>
+        <item name="colorOnSurface">#F3F0E7</item>
+        <item name="colorOnSurfaceVariant">#A9B6B7</item>
+        <item name="colorOutline">#43555D</item>
+        <item name="teclaStyle">@style/Tecla</item>
+        <item name="segmentoStyle">@style/Segmento</item>
+    </style>
+    <style name="Tecla" parent="Widget.Material3Expressive.Button.TonalButton">
+        <item name="materialSizeOverlay">@style/SizeOverlay.Material3Expressive.Button.Medium.Square</item>
+    </style>
+    <style name="Segmento" parent="Widget.Material3Expressive.Button.TonalButton" />
+</resources>

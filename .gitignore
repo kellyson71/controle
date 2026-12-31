@@ -1,0 +1,11 @@
+local.properties
+.gradle/
+build/
+*.apk
+__pycache__/
+*.pem
+pessoal.properties
+.kotlin/
+*.keystore
+CLAUDE.md
+.DS_Store
