@@ -15,6 +15,15 @@ import org.json.JSONObject
 fun tamanho(n: Long) = when { n >= 1L shl 30 -> "%.1f GB".format(n / 1073741824.0); n >= 1 shl 20 -> "%.1f MB".format(n / 1048576.0); n >= 1024 -> "${n / 1024} KB"; else -> "$n B" }
 private fun quando(t: Long): String { val s = System.currentTimeMillis() / 1000 - t; return when { s < 60 -> "agora"; s < 3600 -> "há ${s / 60} min"; s < 86400 -> "há ${s / 3600} h"; s < 172800 -> "ontem"; else -> "há ${s / 86400} dias" } }
 
+/** Vai direto para Downloads, sem passar pela memória; pela metade, some. Chamar fora da tela principal. */
+fun paraDownloads(c: Context, q: Maquina, x: JSONObject, andou: (Int) -> Unit): Uri {
+    val r = c.contentResolver; val nome = x.getString("nome")
+    val tipo = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(nome.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
+    val u = r.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply { put(MediaStore.Downloads.DISPLAY_NAME, nome); put(MediaStore.Downloads.MIME_TYPE, tipo); put(MediaStore.Downloads.IS_PENDING, 1) })!!
+    try { r.openOutputStream(u)!!.use { s -> q.ponte.baixa(x.getString("f"), s, andou) }; r.update(u, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null); return u }
+    catch (e: Exception) { r.delete(u, null, null); throw e }
+}
+
 /** Arquivos do computador: os mais novos primeiro, um toque baixa para o celular. */
 class Arquivos(private val a: Activity, private val m: () -> Maquina, private val abrir: (String, Array<View>) -> Folha) {
     private val ui = Handler(Looper.getMainLooper())
@@ -55,17 +64,12 @@ class Arquivos(private val a: Activity, private val m: () -> Maquina, private va
             setOnClickListener { Sente.tecla(); if (dir) entrar() else baixados[chave]?.let(::ver) ?: run { if (!indo) { indo = true; info.setTextColor(Tom.DESTAQUE); baixa(q, x) { s -> info.text = s; if (baixados[chave] != null || !s.endsWith("%")) indo = false } } } } }
     }
     private fun ver(u: Uri) = try { a.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW).setDataAndType(u, a.contentResolver.getType(u)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null)) } catch (_: ActivityNotFoundException) { Toast.makeText(a, "Está em Downloads", Toast.LENGTH_SHORT).show() }
-    /** Vai direto para Downloads, sem passar pela memória; pela metade, some. */
     private fun baixa(q: Maquina, x: JSONObject, diz: (String) -> Unit) {
-        val app = a.applicationContext; val nome = x.getString("nome"); val chave = q.id + x.getString("f") + x.getLong("t"); diz("0%")
+        val app = a.applicationContext; val chave = q.id + x.getString("f") + x.getLong("t"); diz("0%")
         Thread {
-            val r = app.contentResolver; var u: Uri? = null
             try {
-                val tipo = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(nome.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
-                u = r.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply { put(MediaStore.Downloads.DISPLAY_NAME, nome); put(MediaStore.Downloads.MIME_TYPE, tipo); put(MediaStore.Downloads.IS_PENDING, 1) })!!
-                r.openOutputStream(u)!!.use { s -> q.ponte.baixa(x.getString("f"), s) { p -> ui.post { diz("$p%") } } }
-                r.update(u, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null); ui.post { baixados[chave] = u; Sente.confirma(); diz("Baixado. Toque para abrir") }
-            } catch (e: Exception) { u?.let { r.delete(it, null, null) }; ui.post { Sente.falhou(); diz(e.message ?: "Não baixou") } }
+                val u = paraDownloads(app, q, x) { p -> ui.post { diz("$p%") } }; ui.post { baixados[chave] = u; Sente.confirma(); diz("Baixado. Toque para abrir") }
+            } catch (e: Exception) { ui.post { Sente.falhou(); diz(e.message ?: "Não baixou") } }
         }.start()
     }
 }

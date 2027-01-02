@@ -53,7 +53,7 @@ class MainActivity : Activity() {
     private fun fila(vararg v: View) = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; v.forEach { addView(it, it.layoutParams ?: lp(-2, 44.dp)) } }
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        aj = Ajustes(this); Sente.prepara(this, aj); Tom.DESTAQUE = m.cor
+        aj = Ajustes(this); visto = aj.atual; Sente.prepara(this, aj); Tom.DESTAQUE = m.cor
         toque = Toque(this, aj, { lig.rfb.takeIf { estado == Ligacao.LIGADO } }, ::digita, ::tecla, { rodar(m.gestos[it]) }, ::mudouTela, { textura.setTransform(it); textura.invalidate() }, { rolo })
         rolo = Rolo({ m.ponte }, aj) { v, mais -> toque.degrau(v, mais) }
         textura = TextureView(this).apply { isOpaque = false; surfaceTextureListener = object : TextureView.SurfaceTextureListener {
@@ -110,7 +110,7 @@ class MainActivity : Activity() {
     }
     private fun solta(nome: String, k: Int) = botao(nome) {}.apply { repete = { tecla(k) } }
     private fun setas() = Setas(this) { tecla(0xff51 + it) }
-    private fun seletor() = Segmentos(this, aj.maquinas.map { it.nome }, aj.atual, listOf(R.drawable.logo_apple, if ("cachy" in aj.maquinas[1].nome.lowercase()) R.drawable.logo_cachyos else R.drawable.ic_monitor)) { aj.atual = it; trocar() }
+    private fun seletor() = Segmentos(this, aj.maquinas.map { it.nome }, aj.atual, listOf(R.drawable.logo_apple, if ("cachy" in aj.maquinas[1].nome.lowercase()) R.drawable.logo_cachyos else R.drawable.ic_monitor)) { aj.atual = it; visto = it; trocar() }
     private fun verTela() = Chave(this, "Tela", aj.tela, R.drawable.ic_monitor, ::mostrarTela)
     private fun mostrarTela(x: Boolean) { aj.tela = x; toque.tela = x; lupa.aceso = false; if (x) { lig.rfb?.ver(true); ligarVideo() } else { pararVideo(); lig.rfb?.ver(false) } }
     private fun nav(r: Int, nome: String, fn: () -> Unit) = botao(nome) { fn() }.icone(r)
@@ -207,7 +207,9 @@ class MainActivity : Activity() {
     private fun dizer(s: String, fica: Boolean = false) { chip.removeCallbacks(sumir); chip.animate().cancel(); chip.alpha = 1f; aviso.mostra(s); if (!fica) chip.postDelayed(sumir, 1300) }
     private fun abrirTexto() { val abre = caixa.visibility == View.GONE; caixa.visibility = if (abre) View.VISIBLE else View.GONE; val t = getSystemService(android.view.inputmethod.InputMethodManager::class.java); if (abre) { campo.requestFocus(); t.showSoftInput(campo, 0) } else t.hideSoftInputFromWindow(campo.windowToken, 0) }
     @Deprecated("O gesto novo não chega aqui em todas as versões") override fun onBackPressed() { if (caixa.visibility == View.VISIBLE) abrirTexto() else @Suppress("DEPRECATION") super.onBackPressed() }
-    override fun onStart() { super.onStart(); ligada = true; conectar(); atualiza.procura { v, u -> oferecer(v, u) } }
+    /** Máquina que esta tela mostra: o widget pode trocar a escolhida enquanto ela está guardada. */
+    private var visto = 0
+    override fun onStart() { super.onStart(); if (visto != aj.atual) { recreate(); return }; ligada = true; conectar(); atualiza.procura { v, u -> oferecer(v, u) } }
     override fun onStop() { super.onStop(); ligada = false; painel?.let { if (isFinishing) it.dismiss() }; toque.soltarTudo(); pararVideo(); pc.desliga(); lig.parar(); aj.maquinas.forEach { it.ponte.desliga() } }
 
     private val atualiza by lazy { Atualiza(this, BuildConfig.REPO, "Controle.apk") }

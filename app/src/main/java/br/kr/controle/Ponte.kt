@@ -52,6 +52,8 @@ class Ponte(private val m: Maquina) {
         catch (e: Exception) { val t = if (e is java.net.ConnectException || e is java.net.SocketTimeoutException) "A ponte do ${m.nome} não respondeu" else e.message ?: "Falhou"; ui.post { falhou(t) } }
     }
 
+    /** Espera a resposta aqui mesmo. Chamar fora da tela principal. */
+    fun ja(rota: String, vararg dados: Pair<String, Any>): JSONObject { val (s, r) = fala(rota, JSONObject().apply { dados.forEach { put(it.first, it.second) } }); s.close(); return r }
     fun fluxo(rota: String, corpo: JSONObject) = fala(rota, corpo).first
     /** Manda um arquivo sem carregá-lo na memória. Chamar fora da tela principal. */
     fun arquivo(nome: String, tipo: String, tamanho: Long, dados: java.io.InputStream, andou: (Int) -> Unit): JSONObject {

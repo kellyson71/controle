@@ -22,7 +22,7 @@ class Computador(private val a: Activity, private val m: () -> Maquina, private 
     fun desliga() { vez++; ultimo = null }
     private fun busca(minha: Int, chances: Int) { if (minha != vez) return; val q = m()
         q.ponte.pede("/painel", falhou = { if (minha == vez && chances > 0) ui.postDelayed({ busca(minha, chances - 1) }, 8000) }) { r -> if (minha == vez) recebe(q, r) } }
-    private fun recebe(q: Maquina, r: JSONObject) { ultimo = r; r.optJSONArray("macs")?.let { x -> if (x.length() > 0) q.macs = (0 until x.length()).map(x::getString) } }
+    private fun recebe(q: Maquina, r: JSONObject) { ultimo = r; r.optJSONArray("macs")?.let { x -> if (x.length() > 0) q.macs = (0 until x.length()).map(x::getString) }; Widget.soube(a.applicationContext, q, r) }
 
     /** Volume, com o "tec" da régua. Também vai no menu de atalhos. */
     fun volume(): View? { val r = ultimo ?: return null; val v = r.optInt("volume", -1); if (v < 0) return null; var mudo = r.optBoolean("mudo")
